@@ -1,16 +1,8 @@
-import JSZip from "jszip";
-import { saveAs } from "file-saver";
 import type { AuditLogEntry, DownloadFormat, ReadableLogEntry } from "./types";
-import ExcelJS from "exceljs";
-
-// prune logs older than maxDays
-export function pruneOldLogs(
-  logs: AuditLogEntry[],
-  maxDays: number,
-): AuditLogEntry[] {
-  const cutoff = Date.now() - maxDays * 24 * 60 * 60 * 1000;
-  return logs.filter((log) => log.timestamp! >= cutoff);
-}
+// Types only — erased at build time. The heavy runtime packages (exceljs,
+// jszip, file-saver) are loaded lazily inside downloadLogs() via dynamic
+// import(), so consumers that only log never pull them into their bundle.
+import type ExcelJSNs from "exceljs";
 
 function formatTimestamp(ts?: number | string) {
   const date = ts ? new Date(ts) : new Date(); // fallback na sada
@@ -21,9 +13,22 @@ function formatTimestamp(ts?: number | string) {
   );
 }
 
+// Loads the optional exceljs package on demand. Inference (no type annotation)
+// is what lets `.default` resolve for this `export =` CommonJS module.
+async function loadExcel() {
+  try {
+    return (await import("exceljs")).default;
+  } catch {
+    throw new Error(
+      'Excel export requires the optional "exceljs" package. Install it (npm i exceljs) or use downloadLogs("json").',
+    );
+  }
+}
+
 async function buildExcelBuffer(
   logs: ReadableLogEntry[],
-): Promise<ExcelJS.Buffer> {
+): Promise<ExcelJSNs.Buffer> {
+  const ExcelJS = await loadExcel();
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("Logs");
 
@@ -98,6 +103,8 @@ export async function downloadLogs(
 
   if (readableLogs.length === 0) return;
 
+  const { saveAs } = await import("file-saver");
+
   if (format === "json") {
     const blob = new Blob([JSON.stringify(readableLogs, null, 2)], {
       type: "application/json",
@@ -110,6 +117,7 @@ export async function downloadLogs(
     });
     saveAs(blob, `audit-logs-${timestamp}.xlsx`);
   } else if (format === "both") {
+    const { default: JSZip } = await import("jszip");
     const zip = new JSZip();
     zip.file("audit-logs.json", JSON.stringify(readableLogs, null, 2));
     zip.file("audit-logs.xlsx", await buildExcelBuffer(readableLogs));

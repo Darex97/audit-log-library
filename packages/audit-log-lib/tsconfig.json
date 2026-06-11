@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2017",                // JS verzija izlaznog koda
     "module": "ESNext",                // ES module
-    "moduleResolution": "Node",
+    "moduleResolution": "Bundler",     // moderni resolver (Vite/Rollup); zamena za deprecated "Node"
     "declaration": true,               // generiše .d.ts fajlove
     "declarationMap": true,            // mapa za TS deklaracije
     "outDir": "dist",                  // izlazni folder

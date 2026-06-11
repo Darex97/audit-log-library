@@ -1,59 +1,102 @@
 import type { AuditLog } from '.';
+import type { LogLevel } from './types';
 
 type LogMethod = 'log' | 'warn' | 'error';
 
-export function setupGlobalLogging(logger: AuditLog) {
-  const methods: LogMethod[] = ['log', 'warn', 'error'];
+const METHOD_LEVEL: Record<LogMethod, LogLevel> = {
+  log: 'info',
+  warn: 'warn',
+  error: 'error',
+};
 
-  methods.forEach((method) => {
-    const original = console[method].bind(console);
+export interface GlobalLoggingOptions {
+  /** Patch console.log/warn/error. Default: true. */
+  console?: boolean;
+  /** Capture window.onerror / unhandledrejection. Default: true. */
+  errors?: boolean;
+}
 
-    console[method] = (...args: any[]) => {
-      original(...args);
-      const action = args[0] ?? '';             
-      const payload = args[1] ?? (args.length > 2 ? args.slice(1) : null);           
-      logger.log(
-        action,
-        payload,
-        method === 'log' ? 'info' : method === 'warn' ? 'warn' : 'error',
-        {
-            url: window.location.href,
-            type: 'console'
-        }
+/**
+ * Mirrors console output and uncaught errors into the audit log. Returns a
+ * teardown function that restores the original console + handlers, so it is
+ * safe under HMR and component unmount.
+ */
+export function setupGlobalLogging(
+  logger: AuditLog,
+  options: GlobalLoggingOptions = {},
+): () => void {
+  const patchConsole = options.console ?? true;
+  const captureErrors = options.errors ?? true;
+  const restorers: Array<() => void> = [];
+
+  // Guard against the feedback loop where logging itself writes to console.
+  let inLog = false;
+  const safeLog = (
+    action: string,
+    payload: unknown,
+    level: LogLevel,
+    type: string,
+  ) => {
+    if (inLog) return;
+    inLog = true;
+    try {
+      // Swallow rejections: a failed write (e.g. IndexedDB quota) must not bubble
+      // up as an unhandledrejection, which our own handler would re-capture in a loop.
+      Promise.resolve(
+        logger.log(action, payload, level, {
+          type,
+          url: typeof location !== 'undefined' ? location.href : undefined,
+        }),
+      ).catch(() => {});
+    } finally {
+      inLog = false;
+    }
+  };
+
+  if (patchConsole && typeof console !== 'undefined') {
+    (Object.keys(METHOD_LEVEL) as LogMethod[]).forEach((method) => {
+      const original = console[method].bind(console);
+      console[method] = (...args: unknown[]) => {
+        original(...args);
+        const action = String(args[0] ?? '');
+        const payload = args.length <= 2 ? args[1] : args.slice(1);
+        safeLog(action, payload ?? null, METHOD_LEVEL[method], 'console');
+      };
+      restorers.push(() => {
+        console[method] = original;
+      });
+    });
+  }
+
+  if (captureErrors && typeof window !== 'undefined') {
+    const prevOnError = window.onerror;
+    window.onerror = (message, source, lineno, colno, error) => {
+      safeLog(
+        message ? String(message) : 'Unknown error',
+        { source, lineno, colno, stack: error?.stack ?? null },
+        'error',
+        'window.onerror',
       );
+      return prevOnError?.(message, source, lineno, colno, error) ?? false;
     };
-  });
+    restorers.push(() => {
+      window.onerror = prevOnError;
+    });
 
-  window.onerror = (message, source, lineno, colno, error) => {
-    const action = message ? String(message) : 'Unknown error';
-    const payload = {
-      source,
-      lineno,
-      colno,
-      stack: error?.stack ?? null
+    const prevOnRejection = window.onunhandledrejection;
+    window.onunhandledrejection = (event) => {
+      safeLog(
+        'Unhandled promise rejection',
+        { reason: event.reason?.message ?? event.reason ?? null },
+        'error',
+        'unhandledrejection',
+      );
+      prevOnRejection?.call(window, event);
     };
-    logger.log(
-      action,
-      payload,
-      'error',
-        {
-            url: window.location.href,
-            type: 'console'
-        }
-    );
-  };
+    restorers.push(() => {
+      window.onunhandledrejection = prevOnRejection;
+    });
+  }
 
-  window.onunhandledrejection = (event) => {
-    const action = 'Unhandled promise rejection';
-    const payload = event.reason;
-    logger.log(
-      action,
-      payload,
-      'error',
-      {
-        url: window.location.href,
-        type: 'error'
-      }
-    );
-  };
+  return () => restorers.forEach((restore) => restore());
 }

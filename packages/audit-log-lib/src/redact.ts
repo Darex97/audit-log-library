@@ -1,0 +1,141 @@
+import type { RedactionOptions, RedactStrategy } from './types';
+
+/** Sensible defaults so users get GDPR-friendly behavior out of the box. */
+export const DEFAULT_REDACT_KEYS = [
+  'password',
+  'pass',
+  'pwd',
+  'token',
+  'accesstoken',
+  'refreshtoken',
+  'authorization',
+  'auth',
+  'secret',
+  'apikey',
+  'api_key',
+  'creditcard',
+  'card',
+  'cardnumber',
+  'cvv',
+  'ssn',
+  'pin',
+];
+
+/** Common PII value patterns (email, credit-card-ish, long digit runs). */
+export const DEFAULT_REDACT_PATTERNS: RegExp[] = [
+  // email
+  /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi,
+  // 13-16 digit card-like number, optionally separated
+  /\b(?:\d[ -]?){13,16}\b/g,
+];
+
+/** djb2 — tiny, dependency-free, deterministic hash for correlation. */
+function djb2(input: string): string {
+  let hash = 5381;
+  for (let i = 0; i < input.length; i++) {
+    hash = (hash * 33) ^ input.charCodeAt(i);
+  }
+  return 'h_' + (hash >>> 0).toString(16);
+}
+
+function applyStrategy(
+  value: unknown,
+  strategy: RedactStrategy,
+  replacement: string,
+): unknown {
+  switch (strategy) {
+    case 'remove':
+      return undefined;
+    case 'hash':
+      return djb2(typeof value === 'string' ? value : JSON.stringify(value));
+    case 'mask':
+    default:
+      return replacement;
+  }
+}
+
+interface CompiledRedaction {
+  keySet: Set<string>;
+  patterns: RegExp[];
+  strategy: RedactStrategy;
+  replacement: string;
+}
+
+export function compileRedaction(
+  options?: RedactionOptions,
+): CompiledRedaction | null {
+  if (!options) return null;
+  const keys = options.keys ?? DEFAULT_REDACT_KEYS;
+  const patterns = options.patterns ?? DEFAULT_REDACT_PATTERNS;
+  if (keys.length === 0 && patterns.length === 0) return null;
+  return {
+    keySet: new Set(keys.map((k) => k.toLowerCase())),
+    patterns,
+    strategy: options.strategy ?? 'mask',
+    replacement: options.replacement ?? '[REDACTED]',
+  };
+}
+
+function redactString(value: string, cfg: CompiledRedaction): string {
+  let out = value;
+  for (const pattern of cfg.patterns) {
+    out = out.replace(pattern, (match) =>
+      String(applyStrategy(match, cfg.strategy, cfg.replacement) ?? ''),
+    );
+  }
+  return out;
+}
+
+/**
+ * Deep-clone `data`, replacing values whose key matches `keys` and string
+ * values matching `patterns`. Never mutates the input. Cycle-safe.
+ */
+export function redact(data: unknown, cfg: CompiledRedaction | null): unknown {
+  if (!cfg) return data;
+  return walk(data, cfg, new WeakSet());
+}
+
+function walk(
+  data: unknown,
+  cfg: CompiledRedaction,
+  seen: WeakSet<object>,
+): unknown {
+  if (typeof data === 'string') return redactString(data, cfg);
+  if (data === null || typeof data !== 'object') return data;
+
+  if (seen.has(data as object)) return '[Circular]';
+  seen.add(data as object);
+
+  if (Array.isArray(data)) {
+    return data.map((item) => walk(item, cfg, seen));
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    if (cfg.keySet.has(key.toLowerCase())) {
+      const replaced = applyStrategy(value, cfg.strategy, cfg.replacement);
+      if (replaced !== undefined) safeAssign(out, key, replaced);
+    } else {
+      safeAssign(out, key, walk(value, cfg, seen));
+    }
+  }
+  return out;
+}
+
+/**
+ * Assign as an own data property. Plain `out[key] = v` would invoke the
+ * `__proto__` setter for a key named "__proto__", changing the object's
+ * prototype; this keeps the clone a plain, safe object.
+ */
+function safeAssign(out: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+    Object.defineProperty(out, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    out[key] = value;
+  }
+}

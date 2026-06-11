@@ -10,17 +10,20 @@ export default defineConfig({
       fileName: (format) => format === 'umd' ? 'index.umd.js' : 'index.js'
     },
     rollupOptions: {
-      external: ['exceljs', 'jszip', 'file-saver'],
+      external: ['exceljs', 'jszip', 'file-saver', '@microsoft/signalr'],
       output: {
         globals: {
           'exceljs': 'ExcelJS',
           'jszip': 'JSZip',
-          'file-saver': 'saveAs'
+          'file-saver': 'saveAs',
+          '@microsoft/signalr': 'signalR'
         }
       },
     },
     outDir: 'dist',
-    emptyOutDir: false
+    // Clean stale artifacts on each build. Safe because `prepublishOnly` runs
+    // `build` (vite, emits JS here) before `build:types` (tsc, emits .d.ts).
+    emptyOutDir: true
   },
   plugins: [
     dts({ insertTypesEntry: true })

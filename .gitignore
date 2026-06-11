@@ -1,1 +1,7 @@
 node_modules/
+
+# Claude Code / AI assistant artifacts — keep out of git and npm
+.claude/
+CLAUDE.md
+.claude*
+**/.claude/
