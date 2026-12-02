@@ -1,6 +1,6 @@
 {
   "name": "audit-log-lib",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "main": "dist/index.umd.js",
   "module": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -50,6 +50,7 @@
     "url": "https://github.com/Darex97/audit-log-library/issues"
   },
   "homepage": "https://github.com/Darex97/audit-log-library/blob/main/packages/audit-log-lib/README.md",
+  "funding": "https://paypal.me/darex97",
   "engines": {
     "browser": "true"
   },
