@@ -1,6 +1,8 @@
 import type { AuditLogEntry, AuditLogOptions } from './types';
 
 const DB_VERSION = 2;
+/** Entry cap for the in-memory fallback used when IndexedDB is unavailable. */
+const MEMORY_CAP = 1000;
 
 function addIndexes(store: IDBObjectStore): void {
   if (!store.indexNames.contains('timestamp')) {
@@ -16,17 +18,28 @@ function addIndexes(store: IDBObjectStore): void {
  * by `timestamp` (for age-based pruning) and `synced` (so the shipper can find
  * un-delivered entries after a reload — this is what gives us a durable,
  * offline-surviving outbox without a second store).
+ *
+ * Where IndexedDB is missing or refuses to open (SSR, some private modes) it
+ * falls back to an in-memory list capped at MEMORY_CAP, so logging keeps
+ * working without durability instead of every log() rejecting.
  */
 export class AuditLogStorage {
   private db: IDBDatabase | null = null;
+  private memory: AuditLogEntry[] | null = null;
+  private nextMemoryId = 1;
   private dbName: string;
   private storeName: string;
   private ready: Promise<void>;
+  /** Same for every tab using this store; names the Web Lock the shipper takes. */
+  readonly lockName: string;
 
   constructor(options?: AuditLogOptions) {
     this.dbName = options?.dbName || 'audit-log-db';
     this.storeName = options?.storeName || 'logs';
-    this.ready = this.init();
+    this.lockName = `audit-log:${this.dbName}/${this.storeName}`;
+    this.ready = this.init().catch(() => {
+      this.memory = [];
+    });
   }
 
   /** Resolves once the DB is open; every public method awaits it. */
@@ -34,8 +47,10 @@ export class AuditLogStorage {
     return this.ready;
   }
 
+  /** Rejects when IndexedDB is unavailable; the constructor then switches to memory. */
   private init(): Promise<void> {
     return new Promise((resolve, reject) => {
+      // Throws ReferenceError under SSR, which the executor turns into a rejection.
       const request = indexedDB.open(this.dbName, DB_VERSION);
 
       request.onupgradeneeded = (event) => {
@@ -98,6 +113,14 @@ export class AuditLogStorage {
   /** Adds an entry and returns it with its assigned `id`. */
   async add(entry: AuditLogEntry): Promise<AuditLogEntry> {
     await this.ready;
+    if (this.memory) {
+      const stored = { ...entry, id: this.nextMemoryId++ };
+      this.memory.push(stored);
+      // Memory isn't durable anyway, so drop the oldest regardless of `synced`
+      // — otherwise a server process without a transport would grow forever.
+      if (this.memory.length > MEMORY_CAP) this.memory.shift();
+      return { ...stored };
+    }
     return new Promise((resolve, reject) => {
       const store = this.tx('readwrite');
       const req = store.add(entry);
@@ -108,6 +131,7 @@ export class AuditLogStorage {
 
   async getAll(): Promise<AuditLogEntry[]> {
     await this.ready;
+    if (this.memory) return this.memory.map((e) => ({ ...e }));
     return new Promise((resolve, reject) => {
       const req = this.tx('readonly').getAll();
       req.onsuccess = () => resolve(req.result as AuditLogEntry[]);
@@ -118,6 +142,12 @@ export class AuditLogStorage {
   /** Up to `limit` entries that haven't been acknowledged by the backend yet. */
   async getUnsynced(limit: number): Promise<AuditLogEntry[]> {
     await this.ready;
+    if (this.memory) {
+      return this.memory
+        .filter((e) => e.synced === 0)
+        .slice(0, limit)
+        .map((e) => ({ ...e }));
+    }
     return new Promise((resolve, reject) => {
       const index = this.tx('readonly').index('synced');
       const req = index.getAll(IDBKeyRange.only(0), limit);
@@ -130,6 +160,11 @@ export class AuditLogStorage {
   async markSynced(ids: number[]): Promise<void> {
     await this.ready;
     if (ids.length === 0) return;
+    if (this.memory) {
+      const set = new Set(ids);
+      for (const e of this.memory) if (set.has(e.id!)) e.synced = 1;
+      return;
+    }
     return new Promise((resolve, reject) => {
       const store = this.tx('readwrite');
       for (const id of ids) {
@@ -150,6 +185,11 @@ export class AuditLogStorage {
   /** Deletes entries with `timestamp < cutoff`. Returns how many were removed. */
   async deleteOlderThan(cutoff: number): Promise<number> {
     await this.ready;
+    if (this.memory) {
+      const before = this.memory.length;
+      this.memory = this.memory.filter((e) => e.timestamp >= cutoff);
+      return before - this.memory.length;
+    }
     return new Promise((resolve, reject) => {
       const index = this.tx('readwrite').index('timestamp');
       const range = IDBKeyRange.upperBound(cutoff, true);
@@ -170,6 +210,7 @@ export class AuditLogStorage {
 
   async count(): Promise<number> {
     await this.ready;
+    if (this.memory) return this.memory.length;
     return new Promise((resolve, reject) => {
       const req = this.tx('readonly').count();
       req.onsuccess = () => resolve(req.result);
@@ -187,6 +228,17 @@ export class AuditLogStorage {
     const total = await this.count();
     if (total <= maxEntries) return 0;
     const toRemove = total - maxEntries;
+    if (this.memory) {
+      let removed = 0;
+      this.memory = this.memory.filter((e) => {
+        if (removed < toRemove && e.synced === 1) {
+          removed++;
+          return false;
+        }
+        return true;
+      });
+      return removed;
+    }
     return new Promise((resolve, reject) => {
       const req = this.tx('readwrite').openCursor(); // ascending = oldest first
       let removed = 0;
@@ -206,8 +258,19 @@ export class AuditLogStorage {
     });
   }
 
+  /** Closes the IndexedDB connection; the store is unusable afterwards. */
+  async close(): Promise<void> {
+    await this.ready;
+    this.db?.close();
+    this.db = null;
+  }
+
   async clearAll(): Promise<void> {
     await this.ready;
+    if (this.memory) {
+      this.memory = [];
+      return;
+    }
     return new Promise((resolve, reject) => {
       const store = this.tx('readwrite');
       store.clear();

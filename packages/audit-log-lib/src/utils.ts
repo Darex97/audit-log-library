@@ -1,7 +1,7 @@
 import type { AuditLogEntry, DownloadFormat, ReadableLogEntry } from "./types";
 // Types only — erased at build time. The heavy runtime packages (exceljs,
-// jszip, file-saver) are loaded lazily inside downloadLogs() via dynamic
-// import(), so consumers that only log never pull them into their bundle.
+// jszip) are loaded lazily inside downloadLogs() via dynamic import(), so
+// consumers that only log never pull them into their bundle.
 import type ExcelJSNs from "exceljs";
 
 function formatTimestamp(ts?: number | string) {
@@ -88,6 +88,17 @@ async function buildExcelBuffer(
   return workbook.xlsx.writeBuffer();
 }
 
+/** Triggers a browser download of `blob` (replaces the file-saver dependency). */
+function saveAs(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  // Revoking right away can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function toReadable(log: AuditLogEntry): ReadableLogEntry {
   return { ...log, timestamp: formatTimestamp(log.timestamp) };
 }
@@ -102,8 +113,6 @@ export async function downloadLogs(
   const readableLogs: ReadableLogEntry[] = logs.map(toReadable);
 
   if (readableLogs.length === 0) return;
-
-  const { saveAs } = await import("file-saver");
 
   if (format === "json") {
     const blob = new Blob([JSON.stringify(readableLogs, null, 2)], {

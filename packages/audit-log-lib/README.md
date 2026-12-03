@@ -1,18 +1,30 @@
 # audit-log-lib
 
-Audit logging for the browser. Entries are stored in IndexedDB and sent to your
-backend in batches, with retries when the network is down. Sensitive fields can
-be redacted before they are stored or sent, and the backend can send commands
-back to the client over SignalR.
+[![npm version](https://img.shields.io/npm/v/audit-log-lib.svg)](https://www.npmjs.com/package/audit-log-lib)
+[![npm downloads](https://img.shields.io/npm/dm/audit-log-lib.svg)](https://www.npmjs.com/package/audit-log-lib)
+[![types](https://img.shields.io/npm/types/audit-log-lib.svg)](https://www.npmjs.com/package/audit-log-lib)
+[![license](https://img.shields.io/npm/l/audit-log-lib.svg)](./LICENSE)
+
+Audit logging from the browser to your backend. The client records what users
+do, keeps it in IndexedDB while the network is down, and delivers it to your
+server in batches over SignalR or HTTP. Sensitive fields are redacted before
+anything leaves the browser. Over SignalR, the server can also send commands
+back, for example "send your logs now".
+
+The library is the client half of an audit trail.
+The server half receives the entries, deduplicates them and stores them. Use the
+`AuditLogLib.AspNetCore` NuGet package for ASP.NET Core, or implement the
+[contract](https://github.com/Darex97/audit-log-library/blob/main/docs/contract.md)
+in any stack. It is one endpoint or hub method.
 
 Features:
 
-- IndexedDB storage, works without a backend
-- Batched delivery with an offline queue and retry with backoff
-- PII redaction (passwords, tokens, emails, card numbers, ...)
-- Commands from backend to client (built-in SignalR transport)
+- Batched delivery over SignalR or HTTP, with an offline queue (IndexedDB) and retry with backoff
+- Survives reloads, backend downtime and several open tabs without losing or duplicating entries
+- PII redaction before storing or sending (passwords, tokens, emails, card numbers, ...)
+- Commands from the server over SignalR (`pull`, `setLevel`, `clear`, custom), with acknowledgements
 - Optional capture of `console.*` and uncaught errors
-- Export to JSON, Excel (.xlsx), or both in a ZIP
+- TypeScript types included, no framework required
 
 ## Installation
 
@@ -20,25 +32,23 @@ Features:
 npm install audit-log-lib
 ```
 
-Optional peer dependencies:
+For `SignalRTransport` also install the SignalR client:
 
 ```bash
-# for SignalRTransport
 npm install @microsoft/signalr
-
-# for downloadLogs('excel' | 'both')
-npm install exceljs
 ```
-
-JSON export needs no extra packages. Excel export without `exceljs` installed
-throws an error you can catch.
 
 ## Quick start
 
 ```typescript
-import { AuditLog, setupGlobalLogging } from 'audit-log-lib';
+import { AuditLog, SignalRTransport, setupGlobalLogging } from 'audit-log-lib';
 
-const audit = new AuditLog();
+const audit = new AuditLog({
+  transport: new SignalRTransport({
+    url: 'https://your-api.com/hubs/audit',
+    accessTokenFactory: () => localStorage.getItem('token') ?? '',
+  }),
+});
 
 // optional: also log console.* and uncaught errors
 setupGlobalLogging(audit);
@@ -47,9 +57,72 @@ await audit.log('user.login', { userId: 123 });
 await audit.log('payment.failed', { orderId: 456 }, 'error');
 ```
 
-Entries are kept in IndexedDB until you add a backend.
+Entries are saved locally first and reach the server within a few seconds, or
+as soon as it is reachable again.
 
-## Sending logs to a backend
+## Set it up with an AI coding assistant
+
+Paste this into your AI coding assistant, in the frontend project:
+
+```text
+Add audit logging to this frontend app with the npm package "audit-log-lib".
+Docs: https://github.com/Darex97/audit-log-library/blob/main/packages/audit-log-lib/README.md
+Server contract: https://github.com/Darex97/audit-log-library/blob/main/docs/contract.md
+
+Before writing code, ask me:
+1. Which backend receives the logs: a SignalR hub URL (usually .../hubs/audit)
+   or an HTTP endpoint (usually .../api/audit-logs). The library needs a
+   backend. If there is none yet, stop and tell me.
+2. How the app gets its auth token, if the backend requires one.
+3. Which user actions to audit (e.g. login, logout, create/update/delete of
+   records, exports, permission changes, failed payments).
+
+Then:
+- Install "audit-log-lib", plus "@microsoft/signalr" when using SignalR.
+- Create ONE shared AuditLog instance in its own module (e.g. src/audit.ts)
+  and import it where needed. Never create it inside a component, a render
+  function or per request.
+- Use SignalRTransport or HttpTransport. Set accessTokenFactory to read the
+  current token each time it is called, not once at startup.
+- Pass redaction: {} (the defaults mask passwords, tokens, emails and card
+  numbers). For extra sensitive keys use
+  keys: [...DEFAULT_REDACT_KEYS, 'iban', ...] (exported by the package),
+  because "keys" replaces the defaults.
+- Use getContext for non-sensitive context only: app version, current route,
+  tenant. Never put tokens in it. The server identifies the user from the
+  token, so don't rely on a client-sent user id.
+- Call setupGlobalLogging(audit) once at startup to capture uncaught errors.
+  Use { console: false } if the app logs a lot to the console.
+- At each chosen action call audit.log('<area>.<action>', payload, level):
+  lowercase dot-separated names (e.g. 'invoice.deleted'), small payloads with
+  ids instead of whole objects, 'warn' or 'error' for failures. Never log
+  secrets or whole form contents.
+- With SSR (Next.js, Nuxt, SvelteKit, Angular SSR), create the instance only
+  in the browser (typeof window !== 'undefined').
+- On logout, await audit.flush() before clearing the token, so queued entries
+  are sent while auth is still valid.
+- Don't call destroy() when a component unmounts, only when the whole app
+  shuts down.
+- Keep the default batching unless I ask otherwise.
+
+At the end, list the files you changed and every action name you added.
+```
+
+## Backend
+
+### ASP.NET Core
+
+The `AuditLogLib.AspNetCore` NuGet package provides the hub, the HTTP endpoint,
+the entry model and a service for sending commands. You implement one interface
+that stores a batch.
+
+### Any other stack
+
+Implement the [contract](https://github.com/Darex97/audit-log-library/blob/main/docs/contract.md):
+a SignalR hub with `UploadLogs`, or a `POST` endpoint that accepts a JSON array.
+Store entries with a unique index on `entryId`.
+
+## Transports
 
 ### SignalR (recommended)
 
@@ -65,28 +138,47 @@ const audit = new AuditLog({
   }),
   shipper: { batchSize: 50, flushIntervalMs: 5000 }, // optional
 });
-
-await audit.log('user.login', { userId: 123 });
 ```
 
-On the server, the hub receives `UploadLogs` and can send `AuditCommand`:
+Delivery behavior:
 
-```csharp
-public class AuditHub : Hub
-{
-    public async Task UploadLogs(List<AuditLogEntry> entries)
-    {
-        // save entries
-    }
-}
+- Entries are sent in batches every `flushIntervalMs`, or right away with
+  `audit.flush()` / the `pull` command.
+- If the backend is down at startup, or the connection closes for good, the
+  client keeps reconnecting with backoff (2s up to 60s). Queued entries are
+  sent as soon as it is back.
+- When a batch fails, the next one is half the size, so a batch larger than
+  the server's message limit still gets through. SignalR's server default is
+  32 KB (`MaximumReceiveMessageSize`).
+- With several tabs open, only one tab sends at a time (Web Locks), so entries
+  are not sent twice.
+- Every entry has an `entryId` (UUID). A retry after a lost acknowledgement
+  sends the same entry again, so store `entryId` with a unique index to
+  ignore duplicates.
 
-// ask a client to send its logs now
-await hub.Clients.User(userId).SendAsync("AuditCommand", new { type = "pull" });
+### HTTP
+
+`HttpTransport` POSTs each batch as a JSON array, with the same batching,
+offline queue and retry as SignalR:
+
+```typescript
+import { AuditLog, HttpTransport } from 'audit-log-lib';
+
+const audit = new AuditLog({
+  transport: new HttpTransport({
+    url: 'https://your-api.com/api/audit-logs',
+    accessTokenFactory: () => localStorage.getItem('token') ?? '', // optional
+    // headers: { 'X-Tenant': 'acme' }, credentials: 'include'     // optional
+  }),
+});
 ```
 
-### Plain HTTP
+Any non-2xx response counts as a failure and the batch is retried. HTTP is
+one-way, so the backend cannot send commands. Use SignalR if you need them.
 
-To send each entry yourself, use `onLog`:
+### Your own callback
+
+If neither transport fits, `onLog` hands you each entry to send yourself:
 
 ```typescript
 const audit = new AuditLog({
@@ -101,7 +193,7 @@ const audit = new AuditLog({
 ```
 
 `onLog` sends one entry at a time with no batching or retry, and it is ignored
-when a `transport` is set.
+when a `transport` is set. Prefer a transport for anything that matters.
 
 ## Commands from the backend
 
@@ -112,7 +204,12 @@ These commands are handled by the library:
 | `pull` / `flush` | sends queued entries now |
 | `clear` | deletes local entries |
 | `pause` / `resume` | stops / restarts sending |
-| `setLevel` (`payload: LogLevel`) | changes the minimum level |
+| `setLevel` (`payload: LogLevel`) | changes the minimum level and keeps it after a reload (`localStorage`); `payload: null` goes back to `minLevel` |
+
+When a command has an `id`, the client acknowledges it after running it by
+calling the hub method `AckCommand(id, ok, error)`. `ok` is `false` when the
+command failed, for example `setLevel` with an invalid level. Commands of other
+types are acknowledged when received.
 
 Any other command type is passed to your handler:
 
@@ -147,12 +244,18 @@ await audit.log('user.signup', { email: 'ana@example.com', password: 'hunter2' }
 | `hash` | value replaced with a deterministic hash, so entries can still be matched |
 
 The default keys cover password, token, secret, apiKey, card, ssn and similar,
-plus email and card number patterns. You can set your own:
+plus email and card number patterns. A card number is 15–19 digits that pass the
+Luhn check, so timestamps and other long numbers are left alone.
+
+`keys` and `patterns` **replace** the defaults. To add to them, spread the
+exported lists:
 
 ```typescript
+import { DEFAULT_REDACT_KEYS, DEFAULT_REDACT_PATTERNS } from 'audit-log-lib';
+
 redaction: {
-  keys: ['password', 'cardNumber', 'authToken'],
-  patterns: [/\b\d{3}-\d{2}-\d{4}\b/g],
+  keys: [...DEFAULT_REDACT_KEYS, 'iban', 'taxId'],
+  patterns: [...DEFAULT_REDACT_PATTERNS, /\b\d{3}-\d{2}-\d{4}\b/g],
   strategy: 'hash',
 }
 ```
@@ -169,7 +272,7 @@ redaction: {
 | `maxEntries` | `number` | `undefined` | Entry limit; above it the oldest already sent entries are deleted, unsent ones are kept |
 | `minLevel` | `LogLevel` | `'debug'` | Entries below this level are ignored |
 | `redaction` | `RedactionOptions` | `undefined` | See [PII redaction](#pii-redaction) |
-| `transport` | `RemoteTransport` | `undefined` | Backend connection, e.g. `SignalRTransport` |
+| `transport` | `RemoteTransport` | `undefined` | Backend connection: `SignalRTransport`, `HttpTransport` or your own. Without it, entries only stay in the browser |
 | `shipper` | `ShipperOptions` | see below | Batching and retry settings |
 | `getContext` | `() => object` | `undefined` | Added to every entry's `context` (userId, app version, ...) |
 | `onLog` | `(entry) => void \| Promise` | `undefined` | Called for each entry; ignored when `transport` is set |
@@ -182,11 +285,23 @@ redaction: {
 await audit.log(action, payload?, level?, context?); // level: 'debug' | 'info' | 'warn' | 'error'
 await audit.flush();          // send queued entries now
 await audit.getLogs();        // all stored entries, oldest first
-await audit.downloadLogs('json' | 'excel' | 'both');
+await audit.getLogs({ minLevel: 'warn', action: 'user.login', from, to, limit: 100 });
+await audit.downloadLogs('json' | 'excel' | 'both'); // legacy, see Local export
 await audit.clearLogs();
 audit.getSessionId();         // session id added to every entry
-audit.destroy();              // stops timers and closes the transport
+await audit.destroy();        // sends what is queued, then stops timers and closes the transport and DB
 ```
+
+All `getLogs` filters are optional. `minLevel` keeps that level and above,
+`from`/`to` are epoch milliseconds (inclusive), and `limit` returns the newest
+N entries, still oldest first.
+
+Queued entries are also sent when the tab is hidden (switching tabs, closing,
+the app going to the background on mobile). This is best effort. Entries that
+don't make it stay queued for the next visit.
+
+To link entries with backend traces, add the id through `getContext`, e.g.
+`getContext: () => ({ traceId: currentTraceId() })`.
 
 ### Events
 
@@ -217,18 +332,34 @@ stop();
 
 ## Custom transports
 
-To use something other than SignalR (SSE, WebSocket, fetch), implement
-`RemoteTransport`:
+To use something other than the built-in transports (SSE, WebSocket, ...),
+implement `RemoteTransport`:
 
 ```typescript
 interface RemoteTransport {
-  start(): Promise<void>;
+  start(): Promise<void>;                        // rejecting makes the client retry with backoff
   stop(): Promise<void>;
   send(entries: AuditLogEntry[]): Promise<void>; // must throw on failure so the batch is retried
   onCommand(handler: (cmd: AuditCommand) => void): void;
-  onStateChange?(handler: (state: TransportState) => void): void;
+  onStateChange?(handler: (state: TransportState) => void): void; // 'disconnected' triggers a reconnect
+  ack?(commandId: string, result: { ok: boolean; error?: string }): Promise<void>;
 }
 ```
+
+## Local export (legacy)
+
+A user or support agent can download the entries stored in the browser, for
+example when the backend was unreachable:
+
+```typescript
+await audit.downloadLogs('json');  // no extra packages
+await audit.downloadLogs('excel'); // needs: npm install exceljs
+await audit.downloadLogs('both');  // JSON + Excel in a ZIP, needs exceljs
+```
+
+This is a legacy feature from before backend delivery. It stays and gets bug
+fixes, but no new features. The backend is where audit data belongs. Without
+`exceljs` installed, `'excel'` and `'both'` throw an error you can catch.
 
 ## Types
 
@@ -236,13 +367,15 @@ interface RemoteTransport {
 type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 interface AuditLogEntry {
-  id?: number;
+  id?: number;        // local IndexedDB key, repeats across browsers
+  entryId?: string;   // UUID, unique across all clients (missing on v2.0 entries)
   action: string;
   payload?: unknown;
   timestamp: number;
   level: LogLevel;
   context?: Record<string, unknown>;
   sessionId?: string;
+  schemaVersion?: number; // entry shape version (SCHEMA_VERSION, currently 1); missing before v2.1
   synced?: 0 | 1;
 }
 
@@ -252,6 +385,23 @@ interface AuditCommand {
   id?: string;
 }
 ```
+
+## Upgrading from 2.0
+
+2.1 is a drop-in upgrade. Behavior changes to know about:
+
+- **Entries are sent in batches.** 2.0 sent every entry right after `log()`.
+  Now they go out every `flushIntervalMs` (default 5 s), or right away with
+  `flush()` / `pull`.
+- **`destroy()` returns a Promise.** It sends what is queued before closing.
+  Calling it without `await` still works.
+- **`setLevel` from the backend is kept after a reload.** Send `setLevel` with
+  `payload: null` to go back to `minLevel`.
+- **Card redaction needs 15–19 digits that pass the Luhn check.** 13–14 digit
+  numbers and timestamps are no longer masked.
+- **New entry fields `entryId` and `schemaVersion`.** Add them to your backend
+  model. Entries queued by 2.0 arrive without them.
+- **`file-saver` is no longer a dependency.**
 
 ## Upgrading from v1
 
@@ -274,6 +424,9 @@ interface AuditCommand {
 
 Any browser with IndexedDB: Chrome, Firefox, Edge, Safari.
 
+Without IndexedDB (server-side rendering, some private modes) entries are kept
+in memory, up to the latest 1000. They are lost on reload.
+
 ## Support
 
 If you find this library useful, you can support it via
@@ -283,5 +436,5 @@ If you find this library useful, you can support it via
 
 Apache 2.0, see [LICENSE](./LICENSE).
 
-Dependencies: `file-saver` (MIT) and `jszip` (MIT option). The optional peer
-dependencies `@microsoft/signalr` and `exceljs` are both MIT.
+Dependency: `jszip` (MIT option). The optional peer dependencies
+`@microsoft/signalr` and `exceljs` are both MIT.

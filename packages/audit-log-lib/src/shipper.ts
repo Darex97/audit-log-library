@@ -10,15 +10,21 @@ import type {
 /**
  * Owns the "outbox" loop: on an interval (and on demand) it pulls un-synced
  * entries from storage, sends them through the transport in batches, and marks
- * them synced on success. Failures are retried with exponential backoff, and
- * because un-synced entries live in IndexedDB the queue survives reloads and
- * offline periods automatically.
+ * them synced on success. Failures are retried with exponential backoff and a
+ * halved batch size, and because un-synced entries live in IndexedDB the queue
+ * survives reloads and offline periods automatically. log() doesn't trigger a
+ * send itself: entries leave on the timer, or when flush() is called. Sending
+ * runs under a Web Lock, so several tabs sharing one store don't ship the same
+ * entries twice.
  */
 export class Shipper {
   private batchSize: number;
   private flushIntervalMs: number;
   private retryBaseMs: number;
   private retryMaxMs: number;
+
+  /** Size actually used for the next batch: halves on failure, regrows on success. */
+  private currentBatchSize: number;
 
   private timer: ReturnType<typeof setTimeout> | null = null;
   private failures = 0;
@@ -33,6 +39,7 @@ export class Shipper {
     options?: ShipperOptions,
   ) {
     this.batchSize = options?.batchSize ?? 50;
+    this.currentBatchSize = this.batchSize;
     this.flushIntervalMs = options?.flushIntervalMs ?? 5000;
     this.retryBaseMs = options?.retryBaseMs ?? 2000;
     this.retryMaxMs = options?.retryMaxMs ?? 60000;
@@ -66,38 +73,70 @@ export class Shipper {
 
   /**
    * Sends one batch. Drains greedily while full batches keep coming, then
-   * reschedules. Safe to call concurrently — re-entrant calls are coalesced.
+   * reschedules. Safe to call concurrently — re-entrant calls are coalesced, and
+   * a call that finds another tab holding the lock sends nothing this round.
    */
   async flush(): Promise<void> {
     if (this.flushing || this.paused || this.stopped) return;
     this.flushing = true;
     try {
-      const batch = await this.storage.getUnsynced(this.batchSize);
-      if (batch.length === 0) {
-        this.scheduleNext(this.flushIntervalMs);
-        return;
-      }
-
-      try {
-        await this.transport.send(batch);
-        await this.storage.markSynced(
-          batch.map((e) => e.id!).filter((id) => id !== undefined),
-        );
-        this.failures = 0;
-        this.emitter.emit('shipped', batch);
-        // More may be waiting — drain quickly when there's a full batch.
-        const delay = batch.length === this.batchSize ? 0 : this.flushIntervalMs;
-        this.scheduleNext(delay);
-      } catch (err) {
-        this.failures++;
-        this.emitter.emit(
-          'shipError',
-          err instanceof Error ? err : new Error(String(err)),
-        );
-        this.scheduleNext(this.backoff());
-      }
+      await this.exclusive(() => this.sendBatch());
     } finally {
       this.flushing = false;
+    }
+  }
+
+  /**
+   * Every tab has its own shipper over the same IndexedDB store, so without
+   * this two tabs read the same un-synced entries and both send them. A Web
+   * Lock named after the store lets one tab at a time read → send → mark
+   * synced; a tab that finds the lock taken skips this round. Browsers without
+   * Web Locks (Safari < 15.4) fall back to the old unguarded behavior.
+   */
+  private async exclusive(fn: () => Promise<void>): Promise<void> {
+    if (typeof navigator === 'undefined' || !navigator.locks) return fn();
+    await navigator.locks.request(
+      this.storage.lockName,
+      { ifAvailable: true },
+      async (lock) => {
+        if (lock) await fn();
+        else this.scheduleNext(this.flushIntervalMs);
+      },
+    );
+  }
+
+  private async sendBatch(): Promise<void> {
+    const limit = this.currentBatchSize;
+    const batch = await this.storage.getUnsynced(limit);
+    if (batch.length === 0) {
+      this.scheduleNext(this.flushIntervalMs);
+      return;
+    }
+
+    try {
+      await this.transport.send(batch);
+      await this.storage.markSynced(
+        batch.map((e) => e.id!).filter((id) => id !== undefined),
+      );
+      this.failures = 0;
+      this.currentBatchSize = Math.min(this.batchSize, this.currentBatchSize * 2);
+      this.emitter.emit('shipped', batch);
+      // More may be waiting — drain quickly when there's a full batch.
+      const delay = batch.length === limit ? 0 : this.flushIntervalMs;
+      this.scheduleNext(delay);
+    } catch (err) {
+      this.failures++;
+      // Retrying the same batch forever blocks the queue when the batch itself
+      // is the problem (e.g. larger than the server's message limit), so halve
+      // it. Nothing is dropped: while offline it merely shrinks to 1 and grows
+      // back after the connection returns. A single entry the server always
+      // rejects still blocks — that needs a server-side limit, not a retry.
+      this.currentBatchSize = Math.max(1, Math.floor(batch.length / 2));
+      this.emitter.emit(
+        'shipError',
+        err instanceof Error ? err : new Error(String(err)),
+      );
+      this.scheduleNext(this.backoff());
     }
   }
 

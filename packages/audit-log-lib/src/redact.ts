@@ -21,13 +21,34 @@ export const DEFAULT_REDACT_KEYS = [
   'pin',
 ];
 
-/** Common PII value patterns (email, credit-card-ish, long digit runs). */
+/**
+ * 15-19 digit card-like number, optionally separated. Starts at 15 so epoch
+ * millis (13 digits) never match; matches are also Luhn-checked before they
+ * are redacted, see redactString().
+ */
+const CARD_PATTERN = /\b(?:\d[ -]?){15,19}\b/g;
+
+/** Common PII value patterns (email, card numbers). */
 export const DEFAULT_REDACT_PATTERNS: RegExp[] = [
   // email
   /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi,
-  // 13-16 digit card-like number, optionally separated
-  /\b(?:\d[ -]?){13,16}\b/g,
+  CARD_PATTERN,
 ];
+
+/** Luhn checksum — real card numbers pass it, ~90% of random digit runs don't. */
+function isLuhnValid(value: string): boolean {
+  const digits = value.replace(/\D/g, '');
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
 
 /** djb2 — tiny, dependency-free, deterministic hash for correlation. */
 function djb2(input: string): string {
@@ -80,7 +101,9 @@ function redactString(value: string, cfg: CompiledRedaction): string {
   let out = value;
   for (const pattern of cfg.patterns) {
     out = out.replace(pattern, (match) =>
-      String(applyStrategy(match, cfg.strategy, cfg.replacement) ?? ''),
+      pattern === CARD_PATTERN && !isLuhnValid(match)
+        ? match
+        : String(applyStrategy(match, cfg.strategy, cfg.replacement) ?? ''),
     );
   }
   return out;

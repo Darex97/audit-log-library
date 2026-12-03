@@ -10,19 +10,18 @@ export default defineConfig({
       fileName: (format) => format === 'umd' ? 'index.umd.js' : 'index.js'
     },
     rollupOptions: {
-      external: ['exceljs', 'jszip', 'file-saver', '@microsoft/signalr'],
+      external: ['exceljs', 'jszip', '@microsoft/signalr'],
       output: {
         globals: {
           'exceljs': 'ExcelJS',
           'jszip': 'JSZip',
-          'file-saver': 'saveAs',
           '@microsoft/signalr': 'signalR'
         }
       },
     },
     outDir: 'dist',
-    // Clean stale artifacts on each build. Safe because `prepublishOnly` runs
-    // `build` (vite, emits JS here) before `build:types` (tsc, emits .d.ts).
+    // Clean stale artifacts on each build; vite-plugin-dts below writes the
+    // .d.ts files in the same build, so nothing else needs to run after it.
     emptyOutDir: true
   },
   plugins: [

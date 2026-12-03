@@ -1,5 +1,11 @@
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
+/**
+ * Shape version stamped on every entry. Bump it only together with the server
+ * package when a field changes meaning or is removed (adding one is fine).
+ */
+export const SCHEMA_VERSION = 1;
+
 /** Numeric severity used for level filtering (higher = more severe). */
 export const LEVEL_SEVERITY: Record<LogLevel, number> = {
   debug: 10,
@@ -11,6 +17,12 @@ export const LEVEL_SEVERITY: Record<LogLevel, number> = {
 export interface AuditLogEntry {
   /** Auto-incrementing IndexedDB key. Present once stored. */
   id?: number;
+  /**
+   * Globally unique id (UUID) set when the entry is created. `id` repeats across
+   * browsers, so the backend dedupes on this (a retry after a lost ack resends
+   * the same entry). Missing only on entries written by v2.0.
+   */
+  entryId?: string;
   /** Short identifier for what happened, e.g. "user.login". */
   action: string;
   /** Arbitrary data related to the action (redaction is applied to this). */
@@ -22,6 +34,11 @@ export interface AuditLogEntry {
   context?: Record<string, unknown>;
   /** Per-instance session id, auto-attached so the backend can correlate. */
   sessionId?: string;
+  /**
+   * Version of this entry shape (SCHEMA_VERSION), so the backend can accept old
+   * and new clients side by side. Missing on entries written before v2.1.
+   */
+  schemaVersion?: number;
   /** 0 = not yet sent to backend, 1 = acknowledged. Used by the shipper. */
   synced?: 0 | 1;
 }
@@ -47,7 +64,7 @@ export interface RedactionOptions {
 }
 
 export interface ShipperOptions {
-  /** Max entries sent per network batch. Default: 50. */
+  /** Max entries sent per network batch. Default: 50. Shrinks temporarily after a failed send. */
   batchSize?: number;
   /** How often the buffer is flushed, in ms. Default: 5000. */
   flushIntervalMs?: number;
@@ -59,14 +76,37 @@ export interface ShipperOptions {
 
 /**
  * A command pushed from the backend (via the transport) down to the browser.
- * `flush` / `pull` / `clear` are handled by the library automatically; any
- * type can also be observed by the UI via `audit.on('command', ...)`.
+ * `flush` / `pull` (send the queue now), `clear` (wipe local logs), `pause` /
+ * `resume` (shipper) and `setLevel` (payload: a LogLevel, or null to revert to
+ * `minLevel`) are handled by the library automatically; any type can also be
+ * observed by the UI via `audit.on('command', ...)`.
  */
 export interface AuditCommand {
   type: 'flush' | 'pull' | 'clear' | 'pause' | 'resume' | 'setLevel' | (string & {});
   payload?: unknown;
-  /** Optional id the backend can use to correlate an ack. */
+  /** When set, the client acks the command (RemoteTransport.ack) once it ran. */
   id?: string;
+}
+
+/** Result the client reports back for a command that carried an `id`. */
+export interface AuditCommandAck {
+  /** False when running a built-in command threw (e.g. IndexedDB failed on `clear`, or `setLevel` got an invalid level). */
+  ok: boolean;
+  error?: string;
+}
+
+/** Filter for AuditLog.getLogs(). All fields are optional and combined with AND. */
+export interface LogQuery {
+  /** Only entries at this level or above. */
+  minLevel?: LogLevel;
+  /** Only entries with exactly this action. */
+  action?: string;
+  /** Epoch millis, inclusive. */
+  from?: number;
+  /** Epoch millis, inclusive. */
+  to?: number;
+  /** Only the newest N matches (still returned oldest first). */
+  limit?: number;
 }
 
 export type TransportState =
@@ -76,8 +116,9 @@ export type TransportState =
   | 'reconnecting';
 
 /**
- * Pluggable backend channel. The built-in SignalRTransport implements this,
- * but anything (SSE, WebSocket, fetch) can be supplied instead.
+ * Pluggable backend channel. The built-in SignalRTransport (two-way) and
+ * HttpTransport (send only) implement this, but anything (SSE, WebSocket) can
+ * be supplied instead.
  */
 export interface RemoteTransport {
   /** Open the connection. */
@@ -90,6 +131,8 @@ export interface RemoteTransport {
   onCommand(handler: (cmd: AuditCommand) => void): void;
   /** Optional: observe connection-state transitions. */
   onStateChange?(handler: (state: TransportState) => void): void;
+  /** Optional: report back that a command with an `id` was handled. */
+  ack?(commandId: string, result: AuditCommandAck): Promise<void>;
 }
 
 /** Map of event name -> payload, used by the typed emitter. */
@@ -113,11 +156,19 @@ export interface AuditLogOptions {
   maxDays?: number;
   /** Hard cap on stored entries; oldest synced ones are trimmed past it. */
   maxEntries?: number;
-  /** Minimum level to record. Entries below it are dropped. Default: 'debug'. */
+  /**
+   * Minimum level to record. Entries below it are dropped. Default: 'debug'.
+   * A level the backend set with the `setLevel` command (saved in localStorage)
+   * takes precedence on later loads; `setLevel` with null reverts to this value.
+   */
   minLevel?: LogLevel;
   /** Redact sensitive data from payload/context before it is stored or sent. */
   redaction?: RedactionOptions;
-  /** Backend channel. When set, logs are batched and shipped automatically. */
+  /**
+   * Backend channel (SignalRTransport or HttpTransport). When set, logs are
+   * batched and shipped automatically, and `onLog` is not called. Backend
+   * commands (including `setLevel`) arrive only if the transport is two-way.
+   */
   transport?: RemoteTransport;
   /** Batching/retry tuning for the shipper. */
   shipper?: ShipperOptions;

@@ -1,5 +1,6 @@
 import type {
   AuditCommand,
+  AuditCommandAck,
   AuditLogEntry,
   RemoteTransport,
   TransportState,
@@ -32,6 +33,8 @@ export interface SignalRTransportOptions {
   uploadMethod?: string;
   /** Hub method the server calls to push a command. Default: 'AuditCommand'. */
   commandMethod?: string;
+  /** Hub method the client invokes to ack a command: (id, ok, error). Default: 'AckCommand'. */
+  ackMethod?: string;
   /** Enable SignalR automatic reconnect. Default: true. */
   automaticReconnect?: boolean;
 }
@@ -39,18 +42,22 @@ export interface SignalRTransportOptions {
 /**
  * Two-way SignalR channel: uploads log batches to the backend and receives
  * commands the backend pushes (the "backend fires an event the UI listens to"
- * piece). Lazy-loads `@microsoft/signalr` on `start()`.
+ * piece), acking those that carry an `id`. Lazy-loads `@microsoft/signalr` on `start()`.
  */
 export class SignalRTransport implements RemoteTransport {
   private connection: HubConnection | null = null;
+  /** The connection whose handlers are already registered. */
+  private wired: HubConnection | null = null;
   private commandHandler: ((cmd: AuditCommand) => void) | null = null;
   private stateHandler: ((state: TransportState) => void) | null = null;
   private readonly uploadMethod: string;
   private readonly commandMethod: string;
+  private readonly ackMethod: string;
 
   constructor(private options: SignalRTransportOptions) {
     this.uploadMethod = options.uploadMethod ?? 'UploadLogs';
     this.commandMethod = options.commandMethod ?? 'AuditCommand';
+    this.ackMethod = options.ackMethod ?? 'AckCommand';
   }
 
   async start(): Promise<void> {
@@ -58,13 +65,19 @@ export class SignalRTransport implements RemoteTransport {
     const connection = this.options.connection ?? (await this.build());
     this.connection = connection;
 
-    connection.on(this.commandMethod, (raw: unknown) => {
-      const cmd = normalizeCommand(raw);
-      if (cmd) this.commandHandler?.(cmd);
-    });
-    connection.onreconnecting(() => this.setState('reconnecting'));
-    connection.onreconnected(() => this.setState('connected'));
-    connection.onclose(() => this.setState('disconnected'));
+    // start() is retried after a failed attempt; a user-supplied connection is
+    // the same object every time, so wire it only once or every command would
+    // be delivered once per retry.
+    if (this.wired !== connection) {
+      this.wired = connection;
+      connection.on(this.commandMethod, (raw: unknown) => {
+        const cmd = normalizeCommand(raw);
+        if (cmd) this.commandHandler?.(cmd);
+      });
+      connection.onreconnecting(() => this.setState('reconnecting'));
+      connection.onreconnected(() => this.setState('connected'));
+      connection.onclose(() => this.setState('disconnected'));
+    }
 
     await connection.start();
     this.setState('connected');
@@ -82,6 +95,13 @@ export class SignalRTransport implements RemoteTransport {
       throw new Error(`SignalR not connected (state: ${this.connection.state})`);
     }
     await this.connection.invoke(this.uploadMethod, entries);
+  }
+
+  async ack(commandId: string, result: AuditCommandAck): Promise<void> {
+    // The command came over this connection; if it is gone, the ack is dropped
+    // silently (no retry).
+    if (this.connection?.state !== 'Connected') return;
+    await this.connection.invoke(this.ackMethod, commandId, result.ok, result.error ?? null);
   }
 
   onCommand(handler: (cmd: AuditCommand) => void): void {

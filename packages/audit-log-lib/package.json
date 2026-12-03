@@ -1,16 +1,17 @@
 {
   "name": "audit-log-lib",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "main": "dist/index.umd.js",
   "module": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "require": "./dist/index.umd.js",
-      "types": "./dist/index.d.ts"
+      "require": "./dist/index.umd.js"
     }
   },
+  "sideEffects": false,
   "files": [
     "dist",
     "LICENSE",
@@ -18,42 +19,54 @@
   ],
   "scripts": {
     "build": "vite build",
-    "build:types": "tsc --declaration --emitDeclarationOnly --outDir dist",
-    "prepublishOnly": "npm run build && npm run build:types"
+    "prepublishOnly": "npm run build"
   },
   "author": "Darex97",
   "license": "Apache-2.0",
-  "description": "Browser-based audit logging: IndexedDB storage, batching + offline retry queue, PII redaction, Excel/JSON export, and a real-time backend channel (SignalR) the UI can listen to.",
+  "description": "Audit log and logger for the browser that ships to your backend: batched delivery over SignalR or HTTP, offline retry queue in IndexedDB, PII redaction, error capture and server-to-client commands. ASP.NET Core server package available. Framework-agnostic, TypeScript.",
   "keywords": [
     "audit",
     "audit-log",
+    "audit-logging",
     "audit-trail",
-    "logging",
+    "activity-log",
+    "user-activity",
+    "log",
     "logger",
+    "logging",
+    "browser",
+    "browser-logging",
     "frontend-logging",
     "client-side-logging",
-    "browser",
-    "indexeddb",
-    "offline-first",
+    "remote-logging",
     "log-shipping",
-    "real-time",
+    "error-logging",
+    "indexeddb",
+    "offline",
+    "offline-first",
+    "batching",
+    "retry",
     "signalr",
+    "aspnetcore",
+    "dotnet",
+    "real-time",
+    "pii",
     "pii-redaction",
     "gdpr",
+    "typescript",
+    "framework-agnostic",
     "observability"
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/Darex97/audit-log-library/tree/main/packages/audit-log-lib"
+    "url": "git+https://github.com/Darex97/audit-log-library.git",
+    "directory": "packages/audit-log-lib"
   },
   "bugs": {
     "url": "https://github.com/Darex97/audit-log-library/issues"
   },
   "homepage": "https://github.com/Darex97/audit-log-library/blob/main/packages/audit-log-lib/README.md",
   "funding": "https://paypal.me/darex97",
-  "engines": {
-    "browser": "true"
-  },
   "peerDependencies": {
     "@microsoft/signalr": "^8.0.0",
     "exceljs": "^4.4.0"
@@ -68,7 +81,6 @@
   },
   "devDependencies": {
     "@microsoft/signalr": "^8.0.17",
-    "@types/file-saver": "^2.0.7",
     "@types/node": "^25.5.0",
     "exceljs": "^4.4.0",
     "typescript": "^5.9.3",
@@ -76,7 +88,6 @@
     "vite-plugin-dts": "^4.5.4"
   },
   "dependencies": {
-    "file-saver": "^2.0.5",
     "jszip": "^3.10.1"
   }
 }
