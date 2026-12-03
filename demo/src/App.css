@@ -142,3 +142,23 @@ button.ghost {
 .lvl--debug .tag { background: #5cc7a622; color: var(--debug); }
 .action { font-weight: 600; }
 .payload { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.mode { margin-left: auto; margin-right: 1rem; color: var(--muted); font-size: .85rem; }
+.notice {
+  background: #6ea8fe14;
+  border: 1px solid #6ea8fe55;
+  border-radius: 10px;
+  padding: .7rem .9rem;
+  font-size: .9rem;
+  margin: 0 0 1rem;
+}
+.snippet {
+  margin: 0;
+  padding: .9rem;
+  background: #00000040;
+  border-radius: 8px;
+  overflow: auto;
+  font-size: .8rem;
+  line-height: 1.45;
+}
+.snippet code { background: none; padding: 0; }

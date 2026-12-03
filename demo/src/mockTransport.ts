@@ -13,10 +13,11 @@ import type {
  *  - the backend can push a command at any time via `fireCommand()`, which is
  *    what the library's `audit.on('command', ...)` listeners receive.
  *
- * To talk to a real .NET SignalR hub instead, delete this file and use:
+ * To talk to a real hub instead, run the ASP.NET Core sample (dotnet/samples) and set
+ * VITE_AUDIT_HUB_URL (see .env.example); App.tsx then uses:
  *
  *   import { SignalRTransport } from 'audit-log-lib';
- *   const transport = new SignalRTransport({ url: 'https://localhost:5001/hubs/audit' });
+ *   const transport = new SignalRTransport({ url: 'http://localhost:5295/hubs/audit' });
  */
 export class MockTransport implements RemoteTransport {
   private commandHandler: ((cmd: AuditCommand) => void) | null = null;
