@@ -1,0 +1,35 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!-- NuGet metadata. Version matches the npm package audit-log-lib (shared contract). -->
+  <PropertyGroup>
+    <PackageId>AuditLogLib.AspNetCore</PackageId>
+    <Version>2.1.0</Version>
+    <Authors>Darex97</Authors>
+    <Description>ASP.NET Core server for the audit-log-lib browser library: a SignalR hub and an HTTP endpoint that receive batched audit logs, a sink interface to store them, and a service that sends commands (pull, clear, pause, setLevel) to connected browsers.</Description>
+    <PackageTags>audit;audit-log;audit-trail;logging;signalr;aspnetcore;frontend-logging;browser-logs;client-logs;telemetry</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/Darex97/audit-log-library</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Darex97/audit-log-library.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+</Project>
