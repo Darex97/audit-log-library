@@ -54,6 +54,16 @@ public class MyAuditLogSink(AppDbContext db) : IAuditLogSink
 // Push a command to a user's browsers
 await commands.PullAsync(userId);`;
 
+/** How many rows a log list shows; the rest stays in storage. */
+const LIST_LIMIT = 40;
+
+const STATE_HELP: Record<TransportState, string> = {
+  connecting: 'Opening the connection to the backend.',
+  connected: 'Connected: queued logs are sent every few seconds, and the backend can push commands.',
+  reconnecting: 'Connection lost. Logs keep queuing locally and are sent once it is back.',
+  disconnected: 'Not connected. Logs keep queuing locally; the library retries with backoff.',
+};
+
 type CommandLine = { at: number; text: string };
 
 /** Sends a command "from the backend": the mock fires it locally, live mode asks the sample API. */
@@ -94,7 +104,7 @@ function App() {
     // Connection state from the transport.
     const offState = audit.on('state', setState);
 
-    // A batch reached the backend — refresh the "delivered" panel.
+    // A batch reached the backend — refresh both panels (the local one shows "sent" now).
     const offShipped = audit.on('shipped', () => {
       refreshReceived();
       refresh();
@@ -125,14 +135,32 @@ function App() {
     await refresh();
   };
 
+  const queued = logs.filter((l) => !l.synced).length;
+  const backendName = mock ? 'Simulated backend' : 'Sample API (ASP.NET Core)';
+
   return (
     <div className="wrap">
       <header>
-        <h1>AuditLog <span className="v">v2.1</span></h1>
-        <div className="mode">
-          {mock ? 'Simulated backend' : `Live: ${apiBase}`}
+        <div>
+          <h1>AuditLog <span className="v">v2.1</span></h1>
+          <p className="tagline">Audit log for the browser that ships to your backend.</p>
         </div>
-        <div className={`conn conn--${state}`}>● {state}</div>
+        <div className="status">
+          <span
+            className="badge"
+            tabIndex={0}
+            data-tip={
+              mock
+                ? 'The backend runs inside this page, so the demo needs no server.'
+                : `Talking to the ASP.NET Core sample at ${apiBase}.`
+            }
+          >
+            {mock ? 'Simulated backend' : `Live: ${apiBase}`}
+          </span>
+          <span className={`badge conn conn--${state}`} tabIndex={0} data-tip={STATE_HELP[state]}>
+            ● {state}
+          </span>
+        </div>
       </header>
 
       {mock && (
@@ -144,151 +172,231 @@ function App() {
         </p>
       )}
 
+      {/* ---- How it works: the numbers match the cards below ---- */}
+      <ol className="flow">
+        <li data-tip="Call audit.log(), or let console errors and uncaught errors be captured automatically.">
+          <b>1</b> Your app logs
+        </li>
+        <li data-tip="Every entry is redacted, then saved in IndexedDB. It survives reloads and offline periods.">
+          <b>2</b> Saved in the browser
+        </li>
+        <li data-tip="Queued entries leave in batches every few seconds. Failures retry with backoff.">
+          <b>3</b> Sent in batches
+        </li>
+        <li data-tip="Your server stores the batch, with the user taken from the login, not from the browser.">
+          <b>4</b> Your backend stores it
+        </li>
+        <li className="back" data-tip="Over SignalR the server can ask a browser to send now, clear, pause or change level.">
+          <b>5</b> Backend sends commands back
+        </li>
+      </ol>
+
       <div ref={banner} className="banner" />
 
-      <section className="grid">
-        {/* ---- Left: produce logs ---- */}
-        <div className="card">
-          <h2>1 · Produce logs</h2>
-          <p className="muted">Each log is stored locally, then batched to the backend.</p>
-          <div className="btns">
-            <button onClick={() => addLog('user.click', { button: 'submit' })}>
-              Info event
-            </button>
-            <button onClick={() => addLog('api.slow', { ms: 1900 }, 'warn')}>
-              Warn event
-            </button>
-            <button onClick={() => addLog('payment.failed', { orderId: 456 }, 'error')}>
-              Error event
-            </button>
-            <button
-              className="ghost"
-              onClick={() =>
-                addLog('user.signup', {
-                  email: 'ana@example.com',
-                  password: 'hunter2',
-                  card: '4111 1111 1111 1111',
-                })
-              }
-            >
-              Log with PII (watch redaction)
-            </button>
-            <button className="ghost" onClick={() => console.error('boom from console')}>
-              console.error (auto-captured)
-            </button>
-          </div>
-        </div>
+      <div className="zones">
+        {/* ================= Browser side ================= */}
+        <section className="zone zone--browser">
+          <h2 className="zone-title">
+            In the browser <span>your app + audit-log-lib</span>
+          </h2>
 
-        {/* ---- Right: backend pushes commands ---- */}
-        <div className="card">
-          <h2>2 · Backend → UI push</h2>
-          <p className="muted">
-            {mock ? 'Simulate the backend firing a command.' : 'Ask the sample API to send a command.'}{' '}
-            The UI listens via <code>audit.on('command', …)</code> and the library auto-reacts.
-          </p>
-          <div className="btns">
-            <button onClick={() => sendCommand({ type: 'pull' })}>
-              “Send me your logs” (pull)
-            </button>
-            <button onClick={() => sendCommand({ type: 'flush' })}>
-              Flush now
-            </button>
-            <button onClick={() => sendCommand({ type: 'clear' })}>
-              Clear client logs
-            </button>
-            <button onClick={() => sendCommand({ type: 'setLevel', payload: 'warn' })}>
-              Set level → warn
-            </button>
-            {/* The level is kept across reloads, so the demo needs a way back. */}
-            <button onClick={() => sendCommand({ type: 'setLevel', payload: null })}>
-              Reset level
-            </button>
-            <button
-              className="ghost"
-              onClick={() => sendCommand({ type: 'toast', payload: 'Hi from backend!' })}
-            >
-              Custom command (toast)
-            </button>
+          <div className="card">
+            <h3>
+              <b className="step">1</b> Log something
+              <Info text="Each button calls audit.log() (or console.error) the way your app would." />
+            </h3>
+            <div className="btns">
+              <button data-tip="audit.log('user.click', { button: 'submit' })" onClick={() => addLog('user.click', { button: 'submit' })}>
+                Info event
+              </button>
+              <button data-tip="audit.log('api.slow', …, 'warn')" onClick={() => addLog('api.slow', { ms: 1900 }, 'warn')}>
+                Warn event
+              </button>
+              <button data-tip="audit.log('payment.failed', …, 'error')" onClick={() => addLog('payment.failed', { orderId: 456 }, 'error')}>
+                Error event
+              </button>
+              <button
+                className="ghost"
+                data-tip="Email, password and card are masked before the entry is stored or sent."
+                onClick={() =>
+                  addLog('user.signup', {
+                    email: 'ana@example.com',
+                    password: 'hunter2',
+                    card: '4111 1111 1111 1111',
+                  })
+                }
+              >
+                Log with PII
+              </button>
+              <button
+                className="ghost"
+                data-tip="setupGlobalLogging() mirrors console.error into the audit log."
+                onClick={() => console.error('boom from console')}
+              >
+                console.error
+              </button>
+            </div>
           </div>
-          {mock ? (
-            <label className="toggle">
-              <input
-                type="checkbox"
-                checked={offline}
-                onChange={(e) => {
-                  mock.offline = e.target.checked;
-                  setOffline(e.target.checked);
-                }}
-              />
-              Simulate offline (logs queue &amp; retry with backoff)
-            </label>
-          ) : (
-            <p className="muted">Stop the sample API to see logs queue up and retry with backoff.</p>
-          )}
-        </div>
-      </section>
 
-      {commands.length > 0 && (
-        <section className="card">
-          <h2>Commands received from backend</h2>
-          <ul className="cmd">
-            {commands.map((c, i) => (
-              <li key={i}>
-                <time>{new Date(c.at).toLocaleTimeString()}</time> {c.text}
-              </li>
-            ))}
-          </ul>
+          <div className="card">
+            <h3>
+              <b className="step">2</b> Saved locally
+              <span className="count">{logs.length}</span>
+              <Info text="Entries in IndexedDB. 'queued' ones wait for the next batch; 'sent' ones reached the backend and are kept for 7 days." />
+            </h3>
+            <p className="muted">
+              {queued > 0
+                ? <><span className="pill pill--queued">{queued} queued</span> waiting for the next batch</>
+                : 'Everything has been sent.'}
+            </p>
+            <LogList logs={logs} showStatus />
+            <div className="actions">
+              <button className="ghost small" onClick={async () => { await audit.clearLogs(); refresh(); }}>
+                Clear
+              </button>
+              <button
+                className="ghost small"
+                data-tip="Legacy: export local entries as JSON + Excel in a zip."
+                onClick={() => audit.downloadLogs('both')}
+              >
+                Download (zip)
+              </button>
+            </div>
+          </div>
+
+          <div className="card">
+            <h3>
+              <b className="step">5</b> Commands received
+              <Info text="What the backend pushed to this browser. The library runs built-in ones itself; others reach audit.on('command')." />
+            </h3>
+            {commands.length === 0 ? (
+              <p className="muted empty">None yet. Send one from the server side.</p>
+            ) : (
+              <ul className="cmd">
+                {commands.map((c, i) => (
+                  <li key={i}>
+                    <time>{new Date(c.at).toLocaleTimeString()}</time> {c.text}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </section>
-      )}
 
-      <section className="grid">
-        <div className="card">
-          <h2>Local logs · {logs.length}</h2>
-          <div className="actions">
-            <button onClick={() => audit.downloadLogs('both')}>Download (zip)</button>
-            <button className="ghost" onClick={async () => { await audit.clearLogs(); refresh(); }}>
-              Clear
-            </button>
+        {/* ================= Server side ================= */}
+        <section className="zone zone--server">
+          <h2 className="zone-title">
+            On the server <span>{mock ? 'simulated in this page' : apiBase}</span>
+          </h2>
+
+          <div className="card">
+            <h3>
+              <b className="step">5</b> Send a command
+              <Info text={mock
+                ? 'In your app the server sends these with IAuditCommandSender, for example PullAsync(userId).'
+                : 'Asks the sample API to push the command to this browser over SignalR.'} />
+            </h3>
+            <div className="btns">
+              <button data-tip="The browser sends its queued entries right away." onClick={() => sendCommand({ type: 'pull' })}>
+                Send me your logs
+              </button>
+              <button data-tip="The browser deletes all local entries, including unsent ones." onClick={() => sendCommand({ type: 'clear' })}>
+                Clear client logs
+              </button>
+              <button data-tip="Only warn and error are logged from now on. Kept across reloads." onClick={() => sendCommand({ type: 'setLevel', payload: 'warn' })}>
+                Set level → warn
+              </button>
+              {/* The level is kept across reloads, so the demo needs a way back. */}
+              <button data-tip="Back to the level the app configured (debug here)." onClick={() => sendCommand({ type: 'setLevel', payload: null })}>
+                Reset level
+              </button>
+              <button
+                className="ghost"
+                data-tip="Not built in: the app handles it in audit.on('command')."
+                onClick={() => sendCommand({ type: 'toast', payload: 'Hi from backend!' })}
+              >
+                Custom command
+              </button>
+            </div>
+            {mock ? (
+              <label className="toggle" data-tip="Every send fails, so entries stay queued and retry with growing delays.">
+                <input
+                  type="checkbox"
+                  checked={offline}
+                  onChange={(e) => {
+                    mock.offline = e.target.checked;
+                    setOffline(e.target.checked);
+                  }}
+                />
+                <b className="step">3</b> Backend unreachable (watch entries queue and retry)
+              </label>
+            ) : (
+              <p className="muted">
+                <b className="step">3</b> Stop the sample API to see entries queue up and retry with backoff.
+              </p>
+            )}
           </div>
-          <LogList logs={logs} />
-        </div>
 
-        <div className="card">
-          <h2>{mock ? 'Simulated backend' : 'Sample API (ASP.NET Core)'} · {received.length}</h2>
-          <p className="muted">
-            {mock
-              ? 'What the simulated backend received (PII already redacted). In your app, this is your server.'
-              : 'What the AuditLogLib.AspNetCore sample stored (PII already redacted).'}
-          </p>
-          <LogList logs={received} />
-        </div>
-      </section>
+          <div className="card">
+            <h3>
+              <b className="step">4</b> Stored by the backend
+              <span className="count">{received.length}</span>
+              <Info text={mock
+                ? 'What the simulated backend received. In your app this is your database, written by your IAuditLogSink.'
+                : 'What the AuditLogLib.AspNetCore sample stored in memory.'} />
+            </h3>
+            <p className="muted">{backendName}. Personal data is already masked.</p>
+            <LogList logs={received} />
+          </div>
 
-      <section className="card">
-        <h2>Your server</h2>
-        <p className="muted">
-          The backend side with the <code>AuditLogLib.AspNetCore</code> NuGet package. Other stacks
-          implement the same small contract (a SignalR hub or one POST endpoint).
-        </p>
-        <pre className="snippet"><code>{SERVER_SNIPPET}</code></pre>
-      </section>
+          <details className="card code">
+            <summary>
+              <h3>Your server code <span className="hint">show</span></h3>
+            </summary>
+            <p className="muted">
+              The backend side with the <code>AuditLogLib.AspNetCore</code> NuGet package. Other
+              stacks implement the same small contract: a SignalR hub or one POST endpoint.
+            </p>
+            <pre className="snippet"><code>{SERVER_SNIPPET}</code></pre>
+          </details>
+        </section>
+      </div>
     </div>
   );
 }
 
-function LogList({ logs }: { logs: AuditLogEntry[] }) {
-  if (logs.length === 0) return <p className="muted">— empty —</p>;
+/** Small (i) with an explanation on hover or keyboard focus. */
+function Info({ text }: { text: string }) {
+  return <span className="info" tabIndex={0} data-tip={text} aria-label={text}>i</span>;
+}
+
+function LogList({ logs, showStatus = false }: { logs: AuditLogEntry[]; showStatus?: boolean }) {
+  if (logs.length === 0) return <p className="muted empty">Nothing here yet.</p>;
+  const shown = logs.slice().reverse().slice(0, LIST_LIMIT);
   return (
-    <ul className="logs">
-      {logs.slice().reverse().slice(0, 40).map((log, i) => (
-        // Entries from the server have no local id, so fall back to entryId.
-        <li key={log.id ?? log.entryId ?? i} className={`lvl lvl--${log.level}`}>
-          <span className="tag">{log.level}</span>
-          <span className="action">{log.action}</span>
-          <span className="payload">{JSON.stringify(log.payload)}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="logs">
+        {shown.map((log, i) => {
+          const payload = JSON.stringify(log.payload);
+          return (
+            // Position is part of the key so a repeated id can never produce duplicate keys:
+            // React's warning would be captured by setupGlobalLogging and re-render in a loop.
+            <li key={`${log.entryId ?? log.id}-${i}`} className={`lvl lvl--${log.level}`}>
+              <time>{new Date(log.timestamp).toLocaleTimeString()}</time>
+              <span className="tag">{log.level}</span>
+              <span className="action" title={log.action}>{log.action}</span>
+              <span className="payload" title={payload}>{payload}</span>
+              {showStatus && (
+                <span className={`pill ${log.synced ? 'pill--sent' : 'pill--queued'}`}>
+                  {log.synced ? 'sent' : 'queued'}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {logs.length > LIST_LIMIT && <p className="muted more">Showing the latest {LIST_LIMIT} of {logs.length}.</p>}
+    </>
   );
 }
 

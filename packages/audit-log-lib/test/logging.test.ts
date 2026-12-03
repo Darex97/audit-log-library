@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { setupGlobalLogging } from '../src';
-import { createAudit, waitFor } from './helpers';
+import { createAudit, sleep, waitFor } from './helpers';
 
 describe('setupGlobalLogging', () => {
   it('mirrors console calls into the log and still prints them', async () => {
@@ -62,6 +62,58 @@ describe('setupGlobalLogging', () => {
       payload: { reason: 'lost' },
     });
     stop();
+  });
+
+  describe('dedupeMs (render-loop guard)', () => {
+    const actions = async (audit: ReturnType<typeof createAudit>) =>
+      (await audit.getLogs()).map((e) => e.action);
+
+    it('logs a message that keeps repeating once; each repeat extends the window', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const audit = createAudit();
+      const stop = setupGlobalLogging(audit, { errors: false, dedupeMs: 100 });
+
+      // 120 ms after the first one, but only 60 ms after the previous: still a repeat.
+      console.error('same warning', 'key-1');
+      await sleep(60);
+      console.error('same warning', 'key-2');
+      await sleep(60);
+      console.error('same warning', 'key-3');
+      console.error('other warning');
+      await waitFor(async () => (await audit.getLogs()).length === 2);
+      await sleep(30);
+
+      expect(await actions(audit)).toEqual(['same warning', 'other warning']);
+      stop();
+    });
+
+    it('logs the message again after it stayed quiet for dedupeMs', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const audit = createAudit();
+      const stop = setupGlobalLogging(audit, { errors: false, dedupeMs: 50 });
+
+      console.error('flaky');
+      await sleep(80);
+      console.error('flaky');
+      await waitFor(async () => (await audit.getLogs()).length === 2);
+
+      expect(await actions(audit)).toEqual(['flaky', 'flaky']);
+      stop();
+    });
+
+    it('logs every repeat with dedupeMs: 0', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const audit = createAudit();
+      const stop = setupGlobalLogging(audit, { errors: false, dedupeMs: 0 });
+
+      console.error('again');
+      console.error('again');
+      console.error('again');
+      await waitFor(async () => (await audit.getLogs()).length === 3);
+
+      expect(await actions(audit)).toEqual(['again', 'again', 'again']);
+      stop();
+    });
   });
 
   it('leaves console alone with { console: false }', () => {

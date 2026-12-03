@@ -14,7 +14,17 @@ export interface GlobalLoggingOptions {
   console?: boolean;
   /** Capture window.onerror / unhandledrejection. Default: true. */
   errors?: boolean;
+  /**
+   * A captured message (same source and text) that repeats less than this many ms after its
+   * last occurrence is not logged again; each repeat extends the window. Breaks render loops
+   * where logging re-renders the UI and the render prints the same warning. 0 logs every
+   * repeat. Default: 10000.
+   */
+  dedupeMs?: number;
 }
+
+/** Above this many remembered messages, entries older than the window are dropped. */
+const DEDUPE_PRUNE_AT = 500;
 
 /**
  * Mirrors console output and uncaught errors into the audit log. Returns a
@@ -27,7 +37,24 @@ export function setupGlobalLogging(
 ): () => void {
   const patchConsole = options.console ?? true;
   const captureErrors = options.errors ?? true;
+  const dedupeMs = options.dedupeMs ?? 10000;
   const restorers: Array<() => void> = [];
+  // Last time each message was seen, keyed by source + text.
+  const lastSeen = new Map<string, number>();
+
+  /** True when the same message was seen within dedupeMs; records this occurrence either way. */
+  const isRepeat = (key: string): boolean => {
+    if (dedupeMs <= 0) return false;
+    const now = Date.now();
+    const previous = lastSeen.get(key);
+    lastSeen.set(key, now);
+    if (lastSeen.size > DEDUPE_PRUNE_AT) {
+      lastSeen.forEach((at, k) => {
+        if (now - at >= dedupeMs) lastSeen.delete(k);
+      });
+    }
+    return previous !== undefined && now - previous < dedupeMs;
+  };
 
   // Guard against the feedback loop where logging itself writes to console.
   let inLog = false;
@@ -38,6 +65,7 @@ export function setupGlobalLogging(
     type: string,
   ) => {
     if (inLog) return;
+    if (isRepeat(`${type}|${action}`)) return;
     inLog = true;
     try {
       // Swallow rejections: a failed write (e.g. IndexedDB quota) must not bubble

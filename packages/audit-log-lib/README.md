@@ -326,9 +326,14 @@ Logs `console.log/warn/error` calls and `window` errors. Returns a function that
 turns it off.
 
 ```typescript
-const stop = setupGlobalLogging(audit, { console: true, errors: true });
+const stop = setupGlobalLogging(audit, { console: true, errors: true, dedupeMs: 10000 });
 stop();
 ```
+
+`dedupeMs` (default 10 s): a captured message that repeats within this time of
+its last occurrence is logged only once. This stops render loops, where a UI
+that re-renders on new logs prints the same warning on every render. `0` logs
+every repeat.
 
 ## Custom transports
 
@@ -401,6 +406,8 @@ interface AuditCommand {
   numbers and timestamps are no longer masked.
 - **New entry fields `entryId` and `schemaVersion`.** Add them to your backend
   model. Entries queued by 2.0 arrive without them.
+- **`setupGlobalLogging` skips repeats.** The same console message or error
+  repeated within 10 s is logged once. Set `dedupeMs: 0` for the 2.0 behavior.
 - **`file-saver` is no longer a dependency.**
 
 ## Upgrading from v1
