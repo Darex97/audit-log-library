@@ -55,9 +55,11 @@ export function setupGlobalLogging(
 
   if (patchConsole && typeof console !== 'undefined') {
     (Object.keys(METHOD_LEVEL) as LogMethod[]).forEach((method) => {
-      const original = console[method].bind(console);
+      // Keep the function itself, not a bound copy, so teardown puts back the
+      // exact original (repeated setup/teardown, e.g. under HMR, stays clean).
+      const original = console[method];
       console[method] = (...args: unknown[]) => {
-        original(...args);
+        original.apply(console, args);
         const action = String(args[0] ?? '');
         const payload = args.length <= 2 ? args[1] : args.slice(1);
         safeLog(action, payload ?? null, METHOD_LEVEL[method], 'console');

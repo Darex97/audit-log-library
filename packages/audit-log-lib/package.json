@@ -19,7 +19,9 @@
   ],
   "scripts": {
     "build": "vite build",
-    "prepublishOnly": "npm run build"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm test && npm run build"
   },
   "author": "Darex97",
   "license": "Apache-2.0",
@@ -83,9 +85,12 @@
     "@microsoft/signalr": "^8.0.17",
     "@types/node": "^25.5.0",
     "exceljs": "^4.4.0",
+    "fake-indexeddb": "^6.2.8",
+    "happy-dom": "^21.0.4",
     "typescript": "^5.9.3",
     "vite": "^8.0.1",
-    "vite-plugin-dts": "^4.5.4"
+    "vite-plugin-dts": "^4.5.4",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "jszip": "^3.10.1"

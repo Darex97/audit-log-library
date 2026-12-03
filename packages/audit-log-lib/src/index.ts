@@ -256,7 +256,9 @@ export class AuditLog {
     clearInterval(this.pruneTimer);
     if (this.onHidden) document.removeEventListener('visibilitychange', this.onHidden);
     try {
-      await this.shipper?.flush();
+      // drain(), not flush(): a timer flush may be mid-send, and the DB must not
+      // close under it; drain waits for it, then sends what arrived meanwhile.
+      await this.shipper?.drain();
     } finally {
       this.shipper?.stop();
       this.emitter.clear();

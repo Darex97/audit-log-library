@@ -28,7 +28,8 @@ export class Shipper {
 
   private timer: ReturnType<typeof setTimeout> | null = null;
   private failures = 0;
-  private flushing = false;
+  /** The flush currently running, so concurrent callers can wait for it. */
+  private inFlight: Promise<void> | null = null;
   private paused = false;
   private stopped = false;
 
@@ -73,17 +74,27 @@ export class Shipper {
 
   /**
    * Sends one batch. Drains greedily while full batches keep coming, then
-   * reschedules. Safe to call concurrently — re-entrant calls are coalesced, and
-   * a call that finds another tab holding the lock sends nothing this round.
+   * reschedules. Safe to call concurrently: a call made while a flush is
+   * running joins it and resolves when it ends, so `await flush()` never
+   * returns before that send has finished. A call that finds another tab
+   * holding the lock sends nothing this round.
    */
-  async flush(): Promise<void> {
-    if (this.flushing || this.paused || this.stopped) return;
-    this.flushing = true;
-    try {
-      await this.exclusive(() => this.sendBatch());
-    } finally {
-      this.flushing = false;
-    }
+  flush(): Promise<void> {
+    if (this.paused || this.stopped) return Promise.resolve();
+    if (this.inFlight) return this.inFlight;
+    this.inFlight = this.exclusive(() => this.sendBatch()).finally(() => {
+      this.inFlight = null;
+    });
+    return this.inFlight;
+  }
+
+  /**
+   * Waits for a running flush, then flushes once more, so entries logged while
+   * that flush was already sending its batch go out too. Used by destroy().
+   */
+  async drain(): Promise<void> {
+    if (this.inFlight) await this.inFlight.catch(() => {});
+    await this.flush();
   }
 
   /**
