@@ -118,13 +118,16 @@ export class Shipper {
 
   private async sendBatch(): Promise<void> {
     const limit = this.currentBatchSize;
-    const batch = await this.storage.getUnsynced(limit);
-    if (batch.length === 0) {
-      this.scheduleNext(this.flushIntervalMs);
-      return;
-    }
-
+    let batch: AuditLogEntry[] = [];
+    // The read is inside the try too: a failed IndexedDB read must retry with backoff like a
+    // failed send, not leave the loop without a next timer.
     try {
+      batch = await this.storage.getUnsynced(limit);
+      if (batch.length === 0) {
+        this.scheduleNext(this.flushIntervalMs);
+        return;
+      }
+
       await this.transport.send(batch);
       await this.storage.markSynced(
         batch.map((e) => e.id!).filter((id) => id !== undefined),
@@ -142,7 +145,10 @@ export class Shipper {
       // it. Nothing is dropped: while offline it merely shrinks to 1 and grows
       // back after the connection returns. A single entry the server always
       // rejects still blocks — that needs a server-side limit, not a retry.
-      this.currentBatchSize = Math.max(1, Math.floor(batch.length / 2));
+      // A failed read has no batch, so the size stays as it was.
+      if (batch.length > 0) {
+        this.currentBatchSize = Math.max(1, Math.floor(batch.length / 2));
+      }
       this.emitter.emit(
         'shipError',
         err instanceof Error ? err : new Error(String(err)),

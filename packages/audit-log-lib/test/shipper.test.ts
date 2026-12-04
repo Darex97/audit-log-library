@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { AuditLogStorage } from '../src/storage';
 import { createAudit, FAST, fakeTransport, installWebLocks, sleep, uniqueDb, waitFor } from './helpers';
 
 describe('delivery (shipper)', () => {
@@ -99,6 +100,23 @@ describe('delivery (shipper)', () => {
     await audit.flush();
     expect(t.delivered).toHaveLength(1);
     await running;
+  });
+
+  it('a failed storage read emits shipError, retries, and then delivers', async () => {
+    const spy = vi.spyOn(AuditLogStorage.prototype, 'getUnsynced').mockRejectedValueOnce(new Error('idb read failed'));
+    try {
+      const t = fakeTransport();
+      const audit = createAudit({ transport: t, shipper: FAST });
+      const errors: string[] = [];
+      audit.on('shipError', (e) => errors.push(e.message));
+      await audit.log('a');
+      await audit.log('b');
+      await waitFor(() => t.delivered.length === 2);
+      expect(errors).toContain('idb read failed');
+      expect(t.delivered.map((e) => e.action)).toEqual(['a', 'b']);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('pause stops sending and resume sends the queue', async () => {

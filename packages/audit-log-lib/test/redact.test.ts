@@ -80,6 +80,36 @@ describe('redact', () => {
     expect(redact(a, defaults())).toEqual({ name: 'a', self: '[Circular]' });
   });
 
+  it('copies an object used twice both times; only a real cycle is [Circular]', () => {
+    const shared = { name: 'x' };
+    expect(redact({ a: shared, b: shared, list: [shared] }, defaults())).toEqual({
+      a: { name: 'x' },
+      b: { name: 'x' },
+      list: [{ name: 'x' }],
+    });
+    const a: Record<string, unknown> = { child: { name: 'c' } };
+    (a.child as Record<string, unknown>).parent = a;
+    expect(redact(a, defaults())).toEqual({ child: { name: 'c', parent: '[Circular]' } });
+  });
+
+  it('turns a Date into an ISO string and an invalid Date into null', () => {
+    const out = redact({ ok: new Date('2026-01-02T03:04:05.000Z'), bad: new Date('nope') }, defaults());
+    expect(out).toEqual({ ok: '2026-01-02T03:04:05.000Z', bad: null });
+  });
+
+  it('turns an Error into { name, message, stack } and masks the message', () => {
+    const err = new Error('failed for ana@example.com');
+    const out = redact({ err }, defaults()) as { err: { name: string; message: string; stack: string } };
+    expect(out.err.name).toBe('Error');
+    expect(out.err.message).toBe('failed for [REDACTED]');
+    expect(out.err.stack).toEqual(expect.any(String));
+  });
+
+  it('turns a Set into an array and a Map into [key, value] pairs', () => {
+    const out = redact({ s: new Set([1, 'ana@example.com']), m: new Map([['k', { password: 'p' }]]) }, defaults());
+    expect(out).toEqual({ s: [1, '[REDACTED]'], m: [['k', { password: '[REDACTED]' }]] });
+  });
+
   it('keeps a "__proto__" key as plain data without changing the prototype', () => {
     const input = JSON.parse('{"__proto__": {"polluted": true}, "ok": 1}');
     const out = redact(input, defaults()) as Record<string, unknown>;

@@ -17,7 +17,7 @@ namespace AuditLogLib.AspNetCore
             return task;
         }
 
-        /// <summary>Stops sending from the user's browsers; they keep logging locally.</summary>
+        /// <summary>Stops sending from the user's browsers, also after a reload; they keep logging locally.</summary>
         public static Task<string> PauseAsync(this IAuditCommandSender sender, string userId, CancellationToken cancelToken = default)
         {
             var task = sender.SendToUserAsync(userId, new AuditCommand { Type = AuditCommandTypes.Pause }, cancelToken);

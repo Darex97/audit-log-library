@@ -23,7 +23,8 @@ namespace AuditLogLib.AspNetCore
         /// </summary>
         public async Task UploadLogs(List<AuditLogEntry> entries)
         {
-            if (entries.Count == 0)
+            // null comes only from another client; treated like an empty batch instead of a NullReferenceException.
+            if (entries is null || entries.Count == 0)
             {
                 return;
             }

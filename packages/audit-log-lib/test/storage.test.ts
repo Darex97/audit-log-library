@@ -41,10 +41,18 @@ describe.each([
 
   it('deleteOlderThan removes only older entries', async () => {
     const s = open();
-    await s.add(entry({ action: 'old', timestamp: 1000 }));
-    await s.add(entry({ action: 'new', timestamp: 5000 }));
+    await s.add(entry({ action: 'old', timestamp: 1000, synced: 1 }));
+    await s.add(entry({ action: 'new', timestamp: 5000, synced: 1 }));
     expect(await s.deleteOlderThan(3000)).toBe(1);
     expect((await s.getAll()).map((e) => e.action)).toEqual(['new']);
+  });
+
+  it('deleteOlderThan keeps an old unsent entry however old it is', async () => {
+    const s = open();
+    await s.add(entry({ action: 'old-unsent', timestamp: 1000, synced: 0 }));
+    await s.add(entry({ action: 'old-sent', timestamp: 1000, synced: 1 }));
+    expect(await s.deleteOlderThan(3000)).toBe(1);
+    expect((await s.getAll()).map((e) => e.action)).toEqual(['old-unsent']);
   });
 
   it('trimToMax deletes the oldest synced entries and never unsynced ones', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SCHEMA_VERSION } from '../src';
+import { AuditLogStorage } from '../src/storage';
 import { createAudit, FAST, fakeTransport, sleep, uniqueDb, waitFor } from './helpers';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -137,6 +138,21 @@ describe('AuditLog.destroy', () => {
   });
 });
 
+describe('AuditLog maintenance', () => {
+  it('a new instance with maxDays prunes old sent entries but never an old unsent one', async () => {
+    const dbName = uniqueDb();
+    const old = Date.now() - 8 * 24 * 60 * 60 * 1000;
+    const seed = new AuditLogStorage({ dbName });
+    await seed.add({ action: 'old-unsent', level: 'info', timestamp: old, synced: 0 });
+    await seed.add({ action: 'old-sent', level: 'info', timestamp: old, synced: 1 });
+    await seed.close();
+
+    const audit = createAudit({ dbName, maxDays: 7 });
+    await waitFor(async () => (await audit.getLogs()).length === 1);
+    expect((await audit.getLogs()).map((e) => e.action)).toEqual(['old-unsent']);
+  });
+});
+
 describe('AuditLog flush on hide', () => {
   it('#11 sends the queue when the tab becomes hidden', async () => {
     const t = fakeTransport();
@@ -193,6 +209,65 @@ describe('backend commands', () => {
     await waitFor(() => reloaded.t.acks.length === 1);
     await reloaded.audit.log('kept', null, 'debug');
     expect((await reloaded.audit.getLogs()).map((e) => e.action)).toEqual(['kept']);
+  });
+
+  it('pause survives a reload: a new instance on the same store does not send', async () => {
+    const dbName = uniqueDb();
+    const first = setup(dbName);
+    await waitFor(() => first.t.starts === 1);
+    first.t.pushCommand({ type: 'pause', id: 'c1' });
+    await waitFor(() => first.t.acks.length === 1);
+    expect(localStorage.getItem(`audit-log:${dbName}/logs:paused`)).not.toBeNull();
+    await first.audit.destroy();
+
+    const reloaded = setup(dbName);
+    await waitFor(() => reloaded.t.starts === 1);
+    await reloaded.audit.log('a');
+    await reloaded.audit.flush();
+    await sleep(50);
+    expect(reloaded.t.delivered).toHaveLength(0);
+  });
+
+  it('resume removes the saved pause and a new instance sends again', async () => {
+    const dbName = uniqueDb();
+    const first = setup(dbName);
+    await waitFor(() => first.t.starts === 1);
+    first.t.pushCommand({ type: 'pause', id: 'c1' });
+    await waitFor(() => first.t.acks.length === 1);
+    first.t.pushCommand({ type: 'resume', id: 'c2' });
+    await waitFor(() => first.t.acks.length === 2);
+    expect(localStorage.getItem(`audit-log:${dbName}/logs:paused`)).toBeNull();
+    await first.audit.destroy();
+
+    const reloaded = setup(dbName);
+    await reloaded.audit.log('a');
+    await reloaded.audit.flush();
+    await waitFor(() => reloaded.t.delivered.length === 1);
+  });
+
+  it('emits "command" after clear has run, so the listener sees no entries', async () => {
+    const { t, audit } = setup();
+    await audit.log('a');
+    let seen: unknown[] | undefined;
+    audit.on('command', async (cmd) => {
+      if (cmd.type === 'clear') seen = await audit.getLogs();
+    });
+    t.pushCommand({ type: 'clear', id: 'c1' });
+    await waitFor(() => seen !== undefined);
+    expect(seen).toEqual([]);
+  });
+
+  it('emits "command" after setLevel has run, so the new level is already applied', async () => {
+    const { t, audit } = setup();
+    let loggedAtCommand: number | undefined;
+    audit.on('command', async (cmd) => {
+      if (cmd.type !== 'setLevel') return;
+      await audit.log('d', null, 'debug');
+      loggedAtCommand = (await audit.getLogs()).length;
+    });
+    t.pushCommand({ type: 'setLevel', payload: 'warn', id: 'c1' });
+    await waitFor(() => loggedAtCommand !== undefined);
+    expect(loggedAtCommand).toBe(0);
   });
 
   it('acks an invalid setLevel with ok:false and keeps the level', async () => {

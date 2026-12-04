@@ -111,7 +111,9 @@ function redactString(value: string, cfg: CompiledRedaction): string {
 
 /**
  * Deep-clone `data`, replacing values whose key matches `keys` and string
- * values matching `patterns`. Never mutates the input. Cycle-safe.
+ * values matching `patterns`. Never mutates the input. Cycle-safe: only a real
+ * cycle becomes '[Circular]', an object used twice is copied twice. Date becomes
+ * an ISO string, Error `{ name, message, stack }`, Set and Map arrays.
  */
 export function redact(data: unknown, cfg: CompiledRedaction | null): unknown {
   if (!cfg) return data;
@@ -125,24 +127,36 @@ function walk(
 ): unknown {
   if (typeof data === 'string') return redactString(data, cfg);
   if (data === null || typeof data !== 'object') return data;
+  // Object.entries sees nothing in these, so the clone would be {}. An invalid
+  // Date becomes null, as JSON.stringify does.
+  if (data instanceof Date) return Number.isNaN(data.getTime()) ? null : data.toISOString();
 
-  if (seen.has(data as object)) return '[Circular]';
-  seen.add(data as object);
+  if (seen.has(data)) return '[Circular]';
+  seen.add(data);
 
-  if (Array.isArray(data)) {
-    return data.map((item) => walk(item, cfg, seen));
-  }
-
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
-    if (cfg.keySet.has(key.toLowerCase())) {
-      const replaced = applyStrategy(value, cfg.strategy, cfg.replacement);
-      if (replaced !== undefined) safeAssign(out, key, replaced);
-    } else {
-      safeAssign(out, key, walk(value, cfg, seen));
+  let result: unknown;
+  if (data instanceof Error) {
+    // Walked, so an email or card number in the message is redacted too.
+    result = walk({ name: data.name, message: data.message, stack: data.stack }, cfg, seen);
+  } else if (Array.isArray(data) || data instanceof Set || data instanceof Map) {
+    // A Map becomes [key, value] pairs.
+    result = Array.from(data as Iterable<unknown>, (item) => walk(item, cfg, seen));
+  } else {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+      if (cfg.keySet.has(key.toLowerCase())) {
+        const replaced = applyStrategy(value, cfg.strategy, cfg.replacement);
+        if (replaced !== undefined) safeAssign(out, key, replaced);
+      } else {
+        safeAssign(out, key, walk(value, cfg, seen));
+      }
     }
+    result = out;
   }
-  return out;
+
+  // Only the current path counts as a cycle: an object met again elsewhere is copied again.
+  seen.delete(data);
+  return result;
 }
 
 /**

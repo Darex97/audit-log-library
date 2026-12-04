@@ -66,7 +66,8 @@ const STATE_HELP: Record<TransportState, string> = {
 
 type CommandLine = { at: number; text: string };
 
-/** Sends a command "from the backend": the mock fires it locally, live mode asks the sample API. */
+/** Sends a command "from the backend": the mock fires it locally, live mode asks the sample API.
+ * Throws when the request fails or the API answers with a non-2xx status. */
 async function sendCommand(cmd: AuditCommand): Promise<void> {
   if (mock) {
     mock.fireCommand(cmd);
@@ -74,7 +75,8 @@ async function sendCommand(cmd: AuditCommand): Promise<void> {
   }
   // No payload (undefined or null) means no query: the API then sends a real null, not "null".
   const query = cmd.payload == null ? '' : `?payload=${encodeURIComponent(String(cmd.payload))}`;
-  await fetch(`${apiBase}/commands/${encodeURIComponent(cmd.type)}${query}`, { method: 'POST' });
+  const res = await fetch(`${apiBase}/commands/${encodeURIComponent(cmd.type)}${query}`, { method: 'POST' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
 /** What the backend has stored: the mock's memory, or the sample API's in-memory store. */
@@ -98,8 +100,10 @@ function App() {
   const refreshReceived = async () => setReceived(await loadReceived().catch(() => []));
 
   useEffect(() => {
-    refresh();
-    refreshReceived();
+    // Initial load. State is set in .then, not by calling refresh() here, which the
+    // react-hooks/set-state-in-effect lint rule rejects.
+    audit.getLogs().then(setLogs);
+    loadReceived().catch(() => []).then(setReceived);
 
     // Connection state from the transport.
     const offState = audit.on('state', setState);
@@ -134,6 +138,10 @@ function App() {
     await audit.log(action, payload, level);
     await refresh();
   };
+
+  // sendCommand throws on network or HTTP errors; catch it here so it does not become an unhandled rejection that the audit log would capture.
+  const send = (cmd: AuditCommand) =>
+    sendCommand(cmd).catch(() => flash(banner.current, 'Sample API is not reachable'));
 
   const queued = logs.filter((l) => !l.synced).length;
   const backendName = mock ? 'Simulated backend' : 'Sample API (ASP.NET Core)';
@@ -267,7 +275,7 @@ function App() {
           <div className="card">
             <h3>
               <b className="step">5</b> Commands received
-              <Info text="What the backend pushed to this browser. The library runs built-in ones itself; others reach audit.on('command')." />
+              <Info text="What the backend pushed to this browser. The library runs built-in ones itself, then every command reaches audit.on('command')." />
             </h3>
             {commands.length === 0 ? (
               <p className="muted empty">None yet. Send one from the server side.</p>
@@ -297,23 +305,23 @@ function App() {
                 : 'Asks the sample API to push the command to this browser over SignalR.'} />
             </h3>
             <div className="btns">
-              <button data-tip="The browser sends its queued entries right away." onClick={() => sendCommand({ type: 'pull' })}>
+              <button data-tip="The browser sends its queued entries right away." onClick={() => send({ type: 'pull' })}>
                 Send me your logs
               </button>
-              <button data-tip="The browser deletes all local entries, including unsent ones." onClick={() => sendCommand({ type: 'clear' })}>
+              <button data-tip="The browser deletes all local entries, including unsent ones." onClick={() => send({ type: 'clear' })}>
                 Clear client logs
               </button>
-              <button data-tip="Only warn and error are logged from now on. Kept across reloads." onClick={() => sendCommand({ type: 'setLevel', payload: 'warn' })}>
+              <button data-tip="Only warn and error are logged from now on. Kept across reloads." onClick={() => send({ type: 'setLevel', payload: 'warn' })}>
                 Set level → warn
               </button>
               {/* The level is kept across reloads, so the demo needs a way back. */}
-              <button data-tip="Back to the level the app configured (debug here)." onClick={() => sendCommand({ type: 'setLevel', payload: null })}>
+              <button data-tip="Back to the level the app configured (debug here)." onClick={() => send({ type: 'setLevel', payload: null })}>
                 Reset level
               </button>
               <button
                 className="ghost"
                 data-tip="Not built in: the app handles it in audit.on('command')."
-                onClick={() => sendCommand({ type: 'toast', payload: 'Hi from backend!' })}
+                onClick={() => send({ type: 'toast', payload: 'Hi from backend!' })}
               >
                 Custom command
               </button>

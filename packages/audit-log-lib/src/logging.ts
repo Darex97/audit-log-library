@@ -15,7 +15,7 @@ export interface GlobalLoggingOptions {
   /** Capture window.onerror / unhandledrejection. Default: true. */
   errors?: boolean;
   /**
-   * A captured message (same source and text) that repeats less than this many ms after its
+   * A captured message (same source and text; other arguments don't matter) that repeats less than this many ms after its
    * last occurrence is not logged again; each repeat extends the window. Breaks render loops
    * where logging re-renders the UI and the render prints the same warning. 0 logs every
    * repeat. Default: 10000.
@@ -65,6 +65,8 @@ export function setupGlobalLogging(
     type: string,
   ) => {
     if (inLog) return;
+    // Text only, not the arguments: React's warnings carry a value that can be new on every
+    // render (e.g. a duplicate key), and keying on it would let the render loop through.
     if (isRepeat(`${type}|${action}`)) return;
     inLog = true;
     try {

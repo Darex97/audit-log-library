@@ -182,12 +182,15 @@ export class AuditLogStorage {
     });
   }
 
-  /** Deletes entries with `timestamp < cutoff`. Returns how many were removed. */
+  /**
+   * Deletes synced entries with `timestamp < cutoff`. Unsent ones stay, however old, so an
+   * entry is never lost before the backend has it. Returns how many were removed.
+   */
   async deleteOlderThan(cutoff: number): Promise<number> {
     await this.ready;
     if (this.memory) {
       const before = this.memory.length;
-      this.memory = this.memory.filter((e) => e.timestamp >= cutoff);
+      this.memory = this.memory.filter((e) => e.timestamp >= cutoff || e.synced === 0);
       return before - this.memory.length;
     }
     return new Promise((resolve, reject) => {
@@ -198,8 +201,10 @@ export class AuditLogStorage {
       req.onsuccess = () => {
         const cursor = req.result;
         if (cursor) {
-          cursor.delete();
-          removed++;
+          if ((cursor.value as AuditLogEntry).synced === 1) {
+            cursor.delete();
+            removed++;
+          }
           cursor.continue();
         }
       };

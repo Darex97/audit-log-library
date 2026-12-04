@@ -46,6 +46,21 @@ namespace AuditLogLib.AspNetCore.Tests
             Assert.Empty(app.Sink.Batches);
         }
 
+        /// <summary>Batch null (stize samo od tudjeg klijenta) se prima bez greske i ne poziva sink.</summary>
+        [Fact]
+        public async Task UploadLogs_NullBatch_SinkNotCalled()
+        {
+            // Arrange
+            await using var app = await TestApp.StartAsync();
+            await using var connection = await app.ConnectAsync();
+
+            // Act
+            await connection.InvokeAsync("UploadLogs", (List<AuditLogEntry>?)null, TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Empty(app.Sink.Batches);
+        }
+
         /// <summary>
         /// Batch preko MaxBatchSize vraca HubException (klijent tada salje upola manji) i nista ne upisuje.
         /// </summary>

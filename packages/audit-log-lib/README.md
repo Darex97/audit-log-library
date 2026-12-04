@@ -155,6 +155,10 @@ Delivery behavior:
 - Every entry has an `entryId` (UUID). A retry after a lost acknowledgement
   sends the same entry again, so store `entryId` with a unique index to
   ignore duplicates.
+- The connection built from `url` writes nothing to the console, so
+  `setupGlobalLogging` does not turn reconnect attempts into audit entries.
+  Watch the `state` and `shipError` events instead. Other SignalR connections
+  in your app are not affected. For SignalR logs, pass your own `connection`.
 
 ### HTTP
 
@@ -203,7 +207,7 @@ These commands are handled by the library:
 |---|---|
 | `pull` / `flush` | sends queued entries now |
 | `clear` | deletes local entries |
-| `pause` / `resume` | stops / restarts sending |
+| `pause` / `resume` | stops / restarts sending; a pause is kept after a reload (`localStorage`) until `resume` |
 | `setLevel` (`payload: LogLevel`) | changes the minimum level and keeps it after a reload (`localStorage`); `payload: null` goes back to `minLevel` |
 
 When a command has an `id`, the client acknowledges it after running it by
@@ -211,7 +215,10 @@ calling the hub method `AckCommand(id, ok, error)`. `ok` is `false` when the
 command failed, for example `setLevel` with an invalid level. Commands of other
 types are acknowledged when received.
 
-Any other command type is passed to your handler:
+Every command is passed to your handler, after a built-in one has been
+applied, so re-reading the logs or the level there shows the result. For
+`pull` / `flush` that means after the send has finished or failed. Any other
+command type is only passed to your handler:
 
 ```typescript
 audit.on('command', (cmd) => {
@@ -247,6 +254,9 @@ The default keys cover password, token, secret, apiKey, card, ssn and similar,
 plus email and card number patterns. A card number is 15–19 digits that pass the
 Luhn check, so timestamps and other long numbers are left alone.
 
+With redaction on, a `Date` in the payload is saved as an ISO string, an `Error`
+as `{ name, message, stack }` (redacted too) and a `Set` or `Map` as an array.
+
 `keys` and `patterns` **replace** the defaults. To add to them, spread the
 exported lists:
 
@@ -268,7 +278,7 @@ redaction: {
 |---|---|---|---|
 | `dbName` | `string` | `'audit-log-db'` | IndexedDB database name |
 | `storeName` | `string` | `'logs'` | IndexedDB object store name |
-| `maxDays` | `number` | `30` | Deletes older entries on startup and once a day |
+| `maxDays` | `number` | `30` | Deletes older sent entries on startup and once a day; unsent ones stay until delivered |
 | `maxEntries` | `number` | `undefined` | Entry limit; above it the oldest already sent entries are deleted, unsent ones are kept |
 | `minLevel` | `LogLevel` | `'debug'` | Entries below this level are ignored |
 | `redaction` | `RedactionOptions` | `undefined` | See [PII redaction](#pii-redaction) |
@@ -331,7 +341,10 @@ stop();
 ```
 
 `dedupeMs` (default 10 s): a captured message that repeats within this time of
-its last occurrence is logged only once. This stops render loops, where a UI
+its last occurrence is logged only once. Only the text (the first argument) is
+compared: `console.error('Request failed', url)` twice within 10 s gives one
+entry even with different URLs. Put the detail in the text, or call
+`audit.log()` directly, when every call matters. This stops render loops, where a UI
 that re-renders on new logs prints the same warning on every render. `0` logs
 every repeat.
 

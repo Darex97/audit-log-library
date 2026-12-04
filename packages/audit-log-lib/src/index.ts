@@ -52,6 +52,8 @@ export class AuditLog {
   /** `minLevel` from options; what `setLevel` with a null payload reverts to. */
   private defaultSeverity: number;
   private levelKey: string;
+  /** localStorage key of the backend's `pause`, kept across reloads like the level. */
+  private pausedKey: string;
   private onHidden?: () => void;
   private sessionId = generateId();
   private getContext?: () => Record<string, unknown>;
@@ -71,6 +73,7 @@ export class AuditLog {
     this.defaultSeverity = LEVEL_SEVERITY[options?.minLevel ?? 'debug'];
     // A level the backend set with `setLevel` survives reloads.
     this.levelKey = `${this.storage.lockName}:minLevel`;
+    this.pausedKey = `${this.storage.lockName}:paused`;
     const savedLevel = readSetting(this.levelKey);
     this.minSeverity = isLogLevel(savedLevel)
       ? LEVEL_SEVERITY[savedLevel]
@@ -104,6 +107,8 @@ export class AuditLog {
         this.emitter,
         options?.shipper,
       );
+      // A pause from the backend survives reloads, until it sends `resume`.
+      if (readSetting(this.pausedKey) !== null) this.shipper.pause();
       // The shipper runs regardless of the connection: while the transport is
       // down its sends fail and back off, and entries wait safely in IndexedDB.
       this.shipper.start();
@@ -279,18 +284,20 @@ export class AuditLog {
   }
 
   /**
-   * Reacts to a backend-pushed command, re-emits it for UI listeners and, when
-   * the command has an `id`, acks it once handled. For custom types the ack
-   * only means "received" — what the UI does with them is up to the app.
+   * Runs a backend-pushed command, then emits it for UI listeners and, when
+   * the command has an `id`, acks it. For custom types the ack only means
+   * "received" — what the UI does with them is up to the app.
    */
   private async handleCommand(cmd: AuditCommand): Promise<void> {
-    this.emitter.emit('command', cmd);
     let error: string | undefined;
     try {
       await this.runCommand(cmd);
     } catch (err) {
       error = toError(err).message;
     }
+    // After running it, so a listener that re-reads the logs or the level sees the result
+    // (an emit before `clear` finished showed the old entries).
+    this.emitter.emit('command', cmd);
     if (cmd.id && this.transport?.ack) {
       await this.transport
         .ack(cmd.id, { ok: error === undefined, error })
@@ -308,9 +315,12 @@ export class AuditLog {
         await this.clearLogs();
         break;
       case 'pause':
+        // Saved so a reload doesn't start sending again; `resume` removes it.
         this.shipper?.pause();
+        writeSetting(this.pausedKey, '1');
         break;
       case 'resume':
+        writeSetting(this.pausedKey, null);
         this.shipper?.resume();
         break;
       case 'setLevel':
@@ -325,7 +335,7 @@ export class AuditLog {
           throw new Error(`setLevel: invalid level ${JSON.stringify(cmd.payload)}`);
         }
         break;
-      // Unknown command types are still emitted above for the UI to handle.
+      // Unknown command types are still emitted by handleCommand for the UI to handle.
     }
   }
 }

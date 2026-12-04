@@ -77,7 +77,7 @@ export interface ShipperOptions {
 /**
  * A command pushed from the backend (via the transport) down to the browser.
  * `flush` / `pull` (send the queue now), `clear` (wipe local logs), `pause` /
- * `resume` (shipper) and `setLevel` (payload: a LogLevel, or null to revert to
+ * `resume` (shipper; a pause is kept across reloads until `resume`) and `setLevel` (payload: a LogLevel, or null to revert to
  * `minLevel`) are handled by the library automatically; any type can also be
  * observed by the UI via `audit.on('command', ...)`.
  */
@@ -137,7 +137,7 @@ export interface RemoteTransport {
 
 /** Map of event name -> payload, used by the typed emitter. */
 export interface AuditEvents {
-  /** Every command pushed from the backend. */
+  /** Every command pushed from the backend, emitted after a built-in one has run (even if it failed). */
   command: AuditCommand;
   /** A single log entry was just written locally. */
   log: AuditLogEntry;
@@ -152,7 +152,7 @@ export interface AuditEvents {
 export interface AuditLogOptions {
   dbName?: string;
   storeName?: string;
-  /** Prune entries older than this many days. Default: 30. */
+  /** Prune synced entries older than this many days; unsent ones are kept. Default: 30. */
   maxDays?: number;
   /** Hard cap on stored entries; oldest synced ones are trimmed past it. */
   maxEntries?: number;

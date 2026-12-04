@@ -25,7 +25,10 @@ interface HubConnection {
 export interface SignalRTransportOptions {
   /** Hub URL, e.g. "https://localhost:5001/hubs/audit". Ignored if `connection` is given. */
   url?: string;
-  /** Bring your own configured HubConnection instead of `url`. */
+  /**
+   * Bring your own configured HubConnection instead of `url`. Its logging stays as you set it;
+   * a connection built from `url` logs nothing to the console.
+   */
   connection?: HubConnection;
   /** Returns a bearer token for the connection. */
   accessTokenFactory?: () => string | Promise<string>;
@@ -128,9 +131,14 @@ export class SignalRTransport implements RemoteTransport {
         'SignalRTransport requires the "@microsoft/signalr" package. Install it: npm i @microsoft/signalr',
       );
     }
-    let builder = new signalR.HubConnectionBuilder().withUrl(this.options.url, {
-      accessTokenFactory: this.options.accessTokenFactory,
-    });
+    // No SignalR console output: with setupGlobalLogging every reconnect attempt would land in
+    // the audit log as errors. State and failures still come through 'state' and 'shipError'.
+    // The setting belongs to this builder only; the app's own SignalR connections keep theirs.
+    let builder = new signalR.HubConnectionBuilder()
+      .withUrl(this.options.url, {
+        accessTokenFactory: this.options.accessTokenFactory,
+      })
+      .configureLogging(signalR.LogLevel.None);
     if (this.options.automaticReconnect !== false) {
       builder = builder.withAutomaticReconnect();
     }

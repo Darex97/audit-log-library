@@ -71,6 +71,9 @@ Rules:
   don't want, skip silently: a rejected batch is retried and blocks that browser's queue.
 - **Don't trust `Context`, `Payload` or `Timestamp`** for identity. `AuditLogBatch` carries the server's
   facts: `UserId`, `User`, `ConnectionId`, `RemoteIp`, `ReceivedAt`.
+- **`UserId` over HTTP comes from the claims.** The hub uses SignalR's user identifier, so a custom
+  `IUserIdProvider` applies there. The HTTP endpoint has no SignalR connection and reads the
+  `NameIdentifier` or `sub` claim. With a custom provider, read the id from `User` if both must match.
 
 ## Sending commands
 
