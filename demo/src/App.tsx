@@ -230,7 +230,7 @@ function App() {
               </button>
               <button
                 className="ghost"
-                data-tip="setupGlobalLogging() mirrors console.error into the audit log."
+                data-tip="setupGlobalLogging() mirrors console.error into the audit log. The list shows it when the next batch is sent (every few seconds, not while the backend is unreachable) or on the next click. The same message repeated within 10 s is logged once."
                 onClick={() => console.error('boom from console')}
               >
                 console.error
