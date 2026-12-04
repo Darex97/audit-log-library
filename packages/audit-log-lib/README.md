@@ -11,9 +11,12 @@ server in batches over SignalR or HTTP. Sensitive fields are redacted before
 anything leaves the browser. Over SignalR, the server can also send commands
 back, for example "send your logs now".
 
+**[Live demo](https://audit-log-lib-demo.pages.dev)**: runs in your browser with a simulated backend,
+no install needed.
+
 The library is the client half of an audit trail.
 The server half receives the entries, deduplicates them and stores them. Use the
-`AuditLogLib.AspNetCore` NuGet package for ASP.NET Core, or implement the
+[`AuditLogLib.AspNetCore`](https://www.nuget.org/packages/AuditLogLib.AspNetCore) NuGet package for ASP.NET Core, or implement the
 [contract](https://github.com/Darex97/audit-log-library/blob/main/docs/contract.md)
 in any stack. It is one endpoint or hub method.
 
@@ -114,7 +117,8 @@ At the end, list the files you changed and every action name you added.
 
 The `AuditLogLib.AspNetCore` NuGet package provides the hub, the HTTP endpoint,
 the entry model and a service for sending commands. You implement one interface
-that stores a batch.
+that stores a batch. Setup is in its
+[README](https://github.com/Darex97/audit-log-library/blob/main/dotnet/src/AuditLogLib.AspNetCore/README.md).
 
 ### Any other stack
 

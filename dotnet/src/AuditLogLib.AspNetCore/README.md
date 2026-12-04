@@ -4,6 +4,8 @@ Server side for [audit-log-lib](https://www.npmjs.com/package/audit-log-lib), th
 library. Gives you a SignalR hub and an HTTP endpoint that receive batched audit logs from the browser,
 one interface to store them, and a service that sends commands back to connected browsers.
 
+**[Live demo](https://audit-log-lib-demo.pages.dev)**: the browser side with a simulated backend.
+
 - .NET 10, no NuGet dependencies (uses the ASP.NET Core shared framework).
 - Same version as the npm package; both follow the
   [contract](https://github.com/Darex97/audit-log-library/blob/main/docs/contract.md).

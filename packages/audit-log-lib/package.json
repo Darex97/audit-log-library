@@ -70,7 +70,7 @@
   "homepage": "https://github.com/Darex97/audit-log-library/blob/main/packages/audit-log-lib/README.md",
   "funding": "https://paypal.me/darex97",
   "peerDependencies": {
-    "@microsoft/signalr": "^8.0.0",
+    "@microsoft/signalr": ">=8.0.0",
     "exceljs": "^4.4.0"
   },
   "peerDependenciesMeta": {
@@ -82,7 +82,7 @@
     }
   },
   "devDependencies": {
-    "@microsoft/signalr": "^8.0.17",
+    "@microsoft/signalr": "^11.0.0",
     "@types/node": "^25.5.0",
     "exceljs": "^4.4.0",
     "fake-indexeddb": "^6.2.8",
