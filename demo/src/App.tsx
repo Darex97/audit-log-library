@@ -152,6 +152,11 @@ function App() {
         <div>
           <h1>AuditLog <span className="v">v2.1</span></h1>
           <p className="tagline">Audit log for the browser that ships to your backend.</p>
+          <nav className="links">
+            <a href="https://github.com/Darex97/audit-log-library">GitHub</a>
+            <a href="https://www.npmjs.com/package/audit-log-lib">npm</a>
+            <a href="https://www.nuget.org/packages/AuditLogLib.AspNetCore">NuGet</a>
+          </nav>
         </div>
         <div className="status">
           <span

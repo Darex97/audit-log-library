@@ -42,6 +42,9 @@ h1 .v {
   vertical-align: middle;
 }
 .tagline { margin: .25rem 0 0; color: var(--muted); font-size: .9rem; }
+.links { display: flex; gap: .9rem; margin-top: .4rem; font-size: .85rem; }
+.links a { color: var(--accent); text-decoration: none; }
+.links a:hover, .links a:focus-visible { text-decoration: underline; }
 .status { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: flex-end; }
 .badge {
   font-size: .8rem;
